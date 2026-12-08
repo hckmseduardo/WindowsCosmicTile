@@ -291,13 +291,38 @@ fn download(release: &Release, executable: PathBuf) -> Result<StagedUpdate, Stri
         executable,
     })
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateAction {
+    Skip,
+    Ask,
+    Install,
+}
+
+impl UpdateAction {
+    pub fn for_release(manual: bool, checks: bool, auto_install: bool, skipped: bool) -> Self {
+        if manual {
+            Self::Ask
+        } else if !checks || skipped {
+            Self::Skip
+        } else if auto_install {
+            Self::Install
+        } else {
+            Self::Ask
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     Checked {
         manual: bool,
         result: Result<Option<Release>, String>,
     },
-    Downloaded(Result<StagedUpdate, String>),
+    Downloaded {
+        automatic: bool,
+        version: Version,
+        result: Result<StagedUpdate, String>,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -352,8 +377,8 @@ impl Updater {
         }
         Some(event)
     }
-    /// Only a direct native-dialog Yes response may supply an executable path.
-    pub fn consent(&mut self, executable: Option<PathBuf>) {
+    /// A path is supplied after manual approval or an opted-in scheduled check.
+    pub fn consent(&mut self, executable: Option<PathBuf>, automatic: bool) {
         if self.phase != Phase::AwaitingConsent {
             return;
         }
@@ -363,7 +388,12 @@ impl Updater {
             self.phase = Phase::Downloading;
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Event::Downloaded(download(&release, executable)));
+                let result = download(&release, executable);
+                let _ = tx.send(Event::Downloaded {
+                    automatic,
+                    version: release.version,
+                    result,
+                });
             });
         }
     }
@@ -426,7 +456,7 @@ mod integrity_tests {
         let mut updater = Updater::default();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("installed.exe");
-        updater.consent(Some(path.clone()));
+        updater.consent(Some(path.clone()), false);
         assert_eq!(updater.phase, Phase::Idle);
         updater.phase = Phase::Checking;
         assert!(!updater.check(true));
@@ -440,13 +470,36 @@ mod integrity_tests {
         assert!(matches!(updater.poll(), Some(Event::Checked { .. })));
         assert_eq!(updater.phase, Phase::AwaitingConsent);
         assert!(!updater.check(true));
-        updater.consent(None);
+        updater.consent(None, false);
         assert_eq!(updater.phase, Phase::Idle);
         assert!(updater.pending.is_none());
-        updater.consent(Some(path));
+        updater.consent(Some(path), false);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
         assert!(updater.poll().is_none());
     }
+    #[test]
+    fn only_an_opted_in_scheduled_check_authorizes_an_unattended_update() {
+        for checks in [false, true] {
+            for install in [false, true] {
+                for skipped in [false, true] {
+                    assert_eq!(
+                        UpdateAction::for_release(true, checks, install, skipped),
+                        UpdateAction::Ask
+                    );
+                    let expected = match (checks, install, skipped) {
+                        (true, true, false) => UpdateAction::Install,
+                        (true, false, false) => UpdateAction::Ask,
+                        _ => UpdateAction::Skip,
+                    };
+                    assert_eq!(
+                        UpdateAction::for_release(false, checks, install, skipped),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn daily_check_honors_disabled_and_clock_rollback() {
         assert!(due(true, 0, 1));

@@ -1,5 +1,5 @@
-# CosmicTile v0.2.11
+# CosmicTile v0.2.12
 
-CosmicTile remembers your **Keep awake** choice. If you enable it, CosmicTile keeps the PC awake again the next time the app opens, including after a Windows restart. Turn it off and it stays off on the next launch. Quitting releases the power request.
+Enable **Automatically install updates and restart CosmicTile** in the tray menu to receive future releases automatically. CosmicTile checks for a compatible version, verifies it, updates the existing executable and reopens with your saved settings. The option starts off and is remembered across launches.
 
-On v0.2.3 or later, choose **Check for updates** from the tray. On v0.2.2 or earlier, replace your current copy with the matching Windows x64 or ARM64 download.
+Choose **Check for updates** for an immediate check and a chance to review the release before installing.

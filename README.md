@@ -229,4 +229,4 @@ CosmicTile uses the same application artwork on macOS and Windows. The macOS men
 
 ## Keep awake
 
-Toggle **Keep awake** in the menu to keep the display and computer awake while CosmicTile is running. It starts off each launch. Disable it or quit to release the native power request. Manual locking remains available. Screen-saver locks and organization-enforced inactivity locks may still apply; this option does not change security or power settings permanently.
+Toggle **Keep awake** in the menu to keep the display and computer awake while CosmicTile is running. It starts off the first time. CosmicTile remembers your choice and reapplies it whenever the app opens, including after a restart. Quitting releases the power request. To keep it off on future launches, uncheck the option. Manual locking remains available. Screen-saver locks and organization-enforced inactivity locks may still apply.

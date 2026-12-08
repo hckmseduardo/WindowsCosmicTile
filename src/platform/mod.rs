@@ -35,6 +35,7 @@ fn with_state(operation: impl FnOnce(&mut Manager)) {
         if let Ok(mut borrow) = state.try_borrow_mut() {
             if let Some(manager) = borrow.as_mut() {
                 operation(manager);
+                manager.save_changed_reminders();
             }
         }
     });

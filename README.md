@@ -104,6 +104,8 @@ The tray menu has separate **Floating timer** and **Water reminder** entries. Ea
 - Start the **floating timer** in settings or on the floating card. Drag the card by its header, pause or reset from the footer, or hide it while it counts down. **Show floating timer** in its settings brings the card back. An orange alert appears when time runs out.
 - Set how often the blue **water reminder** appears. **I drank** dismisses the current alert while the next reminder stays on schedule.
 
+Reopening CosmicTile after quitting or rebooting counts the time spent away. A paused timer stays paused. If the timer finished or a water reminder was missed, its alert appears on reopening. Missed water reminders produce one alert, and the next one keeps its original schedule.
+
 ### Developer cleanup
 
 Open **Developer cleanup** from the tray to scan your local disk. Each row shows the allocated space of eligible files and a bar scaled to the largest category. Check the categories to include, then choose **Clean selected** and confirm. The result shows allocated space released, files removed and items skipped. **Analyze** refreshes the inventory without deleting anything.

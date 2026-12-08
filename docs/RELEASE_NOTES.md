@@ -1,7 +1,8 @@
-# CosmicTile v0.2.6
+# CosmicTile v0.2.7
 
-CosmicTile can rearrange layouts with three or more windows around a large window, including stacking its neighbors when they need more space.
+- **Floating countdown.** Set a duration in minutes and move the timer where you want it. Pause, resume, or hide it while it runs. An orange alert appears when time runs out.
+- **Hydration reminders.** Set an interval in minutes. A blue alert appears at each reminder. Choose **I drank** to dismiss it and keep the next reminder on schedule.
 
-In-app updates started from v0.2.6 or later resume tiling on the displays that were active before restart. When upgrading from v0.2.5 or earlier, enable tiling again from the tray after the update.
+Both options start off and can be enabled independently from the tray.
 
 On v0.2.3 or later, choose **Check for updates** from the tray. On v0.2.2 or earlier, replace your current copy with the matching Windows x64 or ARM64 download.

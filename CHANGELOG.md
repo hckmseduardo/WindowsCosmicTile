@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7
+
+- Add an optional floating countdown with a visual alert when time runs out.
+- Add optional recurring hydration reminders with a visual alert. Configure both features independently from the tray.
+
 ## 0.2.6
 
 - Rearrange layouts with three or more windows when a large window needs its own row or column and the other windows can fit beside it.

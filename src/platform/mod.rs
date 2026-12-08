@@ -5,6 +5,7 @@ mod indicator;
 pub(crate) mod installer;
 mod keep_awake;
 mod manager;
+mod reminders;
 
 use cosmitile::{core::Axis, i18n::Language};
 use desktop::{wide, APP_ICON_RESOURCE};
@@ -22,6 +23,7 @@ use windows_sys::Win32::{
 
 const TRAY: u32 = WM_APP + 1;
 const REFRESH: u32 = WM_APP + 2;
+const REMINDER_COMMAND: u32 = WM_APP + 3;
 thread_local! {
     static STATE: RefCell<Option<Manager>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -177,6 +179,20 @@ unsafe fn show_menu(manager: &mut Manager) {
         language.text("Keep awake"),
         manager.keep_awake.enabled(),
     );
+    append(
+        menu,
+        reminders::OPEN_SETTINGS as usize,
+        language.text("Timers and reminders"),
+        false,
+    );
+    if manager.reminders.timer_enabled {
+        append(
+            menu,
+            reminders::SHOW_TIMER as usize,
+            language.text("Show floating timer"),
+            false,
+        );
+    }
     append(menu, 13, language.text("Check for updates"), false);
     append(menu, 15, language.text("Release notes on GitHub"), false);
     append(
@@ -351,7 +367,11 @@ unsafe fn command(manager: &mut Manager, id: i32) {
         84 | 85 => manager.set_resize(false),
         90..=92 => {
             manager.language =
-                [Language::English, Language::French, Language::Portuguese][(id - 90) as usize]
+                [Language::English, Language::French, Language::Portuguese][(id - 90) as usize];
+            manager.reminders.language_changed(manager.language);
+        }
+        reminders::OPEN_SETTINGS | reminders::SHOW_TIMER => {
+            manager.reminders.command(id, manager.language);
         }
         100..=199 => {
             if let Some(monitor) = manager.monitors.get((id - 100) as usize) {
@@ -464,6 +484,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 let next = tick.get().wrapping_add(1);
                 tick.set(next);
                 with_state(|s| {
+                    s.reminders.update(s.language);
                     poll_updates(s);
                     if cosmitile::updates::due(
                         s.auto_updates,
@@ -491,7 +512,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             0
         }
-        REFRESH | WM_DISPLAYCHANGE => {
+        REMINDER_COMMAND => {
+            with_state(|s| {
+                if s.reminders.command(w as i32, s.language) {
+                    s.save_settings();
+                }
+            });
+            0
+        }
+        WM_DISPLAYCHANGE => {
+            with_state(|s| s.reminders.display_changed(s.language));
+            PostMessageW(hwnd, REFRESH, 0, 0);
+            0
+        }
+        REFRESH => {
             with_state(|s| {
                 s.reconcile();
                 tray(s, NIM_MODIFY);
@@ -576,6 +610,7 @@ pub fn run(restart: Option<installer::Restart>) {
             }
             s.reconcile();
             tray(s, NIM_ADD);
+            s.reminders.start(s.language);
         });
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -598,8 +633,12 @@ pub fn run(restart: Option<installer::Restart>) {
         }
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+            let mut handled = false;
+            with_state(|s| handled = s.reminders.translate(&mut message));
+            if !handled {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
         KillTimer(hwnd, 1);
         if !hook.is_null() {

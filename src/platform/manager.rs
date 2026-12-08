@@ -72,6 +72,7 @@ struct WindowMinimum {
 }
 pub struct Manager {
     pub keep_awake: super::keep_awake::KeepAwake,
+    pub reminders: super::reminders::ReminderUi,
     pub hwnd: HWND,
     pub brand_icon: HICON,
     pub monitors: Vec<Monitor>,
@@ -112,6 +113,7 @@ impl Manager {
         ) as HICON;
         let mut result = Self {
             keep_awake: super::keep_awake::KeepAwake::default(),
+            reminders: super::reminders::ReminderUi::new(hwnd),
             hwnd,
             brand_icon,
             monitors: monitors(),
@@ -159,6 +161,16 @@ impl Manager {
                     "auto_updates" => self.auto_updates = value != "false",
                     "last_update_check" => self.last_update_check = value.parse().unwrap_or(0),
                     "declined_update" => self.declined_update = value.to_string(),
+                    "timer_enabled" => self.reminders.timer_enabled = value == "true",
+                    "water_enabled" => self.reminders.water_enabled = value == "true",
+                    "timer_minutes" => {
+                        self.reminders.timer_minutes =
+                            super::reminders::ReminderUi::minutes(value, 5)
+                    }
+                    "water_minutes" => {
+                        self.reminders.water_minutes =
+                            super::reminders::ReminderUi::minutes(value, 30)
+                    }
                     "language" => self.language = Language::from_code(value),
                     "gap" => self.gap = value.parse::<i32>().unwrap_or(10).clamp(0, 40),
                     "hint" => self.hint_enabled = value != "false",
@@ -182,12 +194,14 @@ impl Manager {
             let _ = fs::write(
                 path,
                 format!(
-                    "language={}\ngap={}\nhint={}\ncolor={}\nauto_updates={}\nlast_update_check={}\ndeclined_update={}\n",
+                    "language={}\ngap={}\nhint={}\ncolor={}\nauto_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\n",
                     self.language.code(),
                     self.gap,
                     self.hint_enabled,
                     self.hint.color,
-                    self.auto_updates, self.last_update_check, self.declined_update
+                    self.auto_updates, self.last_update_check, self.declined_update,
+                    self.reminders.timer_enabled, self.reminders.water_enabled,
+                    self.reminders.timer_minutes, self.reminders.water_minutes
                 ),
             );
         }

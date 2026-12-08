@@ -97,6 +97,10 @@ Unmodified arrow keys are captured only while resize mode is active, and are unr
 
 Owned windows and the standard Win32 dialog class `#32770` are excluded, alongside utility, nonresizable, minimized and DWM-cloaked windows. No English-only title matching is used. A custom application's incorrectly exposed dialog may still require manual floating.
 
+### Floating timer and water reminders
+
+From the tray menu, open **Timers and reminders**, enable either option, set the number of minutes, and click **Apply**. Use the floating timer to start, pause, resume, or reset the countdown. Closing its window keeps the countdown running. Use **Show floating timer** to bring it back. The countdown ends with an orange alert. Water reminders show a blue alert on the chosen schedule. **I drank** dismisses the current reminder.
+
 ### Appearance and language
 
 Use the tray menu to change **Gap**, **Hint color**, or **Active window hint**. Choose **Language → English / Français / Português** for the app's tray labels and action descriptions. Keyboard key names and Windows-provided buttons may follow system conventions.

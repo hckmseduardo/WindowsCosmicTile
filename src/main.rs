@@ -3,6 +3,8 @@
 mod installer;
 #[cfg(windows)]
 mod platform;
+#[cfg(any(windows, test))]
+mod reminders;
 fn main() {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     #[cfg(windows)]

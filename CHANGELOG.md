@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10
+
+- Resume an active countdown after quitting CosmicTile or restarting Windows. Paused timers stay paused, and a timer that expired while the app was closed shows its alert on reopening.
+- Remember the last hydration notification and the next scheduled reminder. Multiple missed intervals produce one alert and keep the original cadence.
+
 ## 0.2.9
 
 - Add Developer cleanup to the tray. Analyze disk usage by category, choose files by category or folder, and see how much space the cleanup released.

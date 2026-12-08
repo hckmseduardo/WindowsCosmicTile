@@ -6,7 +6,7 @@ use cosmitile::i18n::Language;
 use std::{
     mem::size_of,
     ptr::{null, null_mut},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -163,7 +163,9 @@ pub struct ReminderUi {
     timer_alert: HWND,
     water_alert: HWND,
     alert_monitor: HMONITOR,
-    state: Reminders,
+    pub(super) state: Reminders,
+    launch_time: SystemTime,
+    launch_instant: Instant,
 }
 
 impl ReminderUi {
@@ -189,12 +191,17 @@ impl ReminderUi {
             water_alert: null_mut(),
             alert_monitor: null_mut(),
             state: Reminders::default(),
+            launch_time: SystemTime::now(),
+            launch_instant: Instant::now(),
         }
     }
 
     pub unsafe fn start(&mut self, language: Language) {
-        self.schedule_water();
-        self.show_timer(language);
+        self.state
+            .restore(self.timer_enabled, self.water_interval(), self.now());
+        if !self.state.timer_hidden {
+            self.show_timer(language);
+        }
         self.update(language);
     }
 
@@ -208,10 +215,15 @@ impl ReminderUi {
         Duration::from_secs(u64::from(self.timer_minutes) * 60)
     }
 
-    fn schedule_water(&mut self) {
-        let interval = Duration::from_secs(u64::from(self.water_minutes) * 60);
-        self.state
-            .set_water_interval(self.water_enabled.then_some(interval), Instant::now());
+    // Absolute deadlines survive reboot. An in-session clock adjustment must not
+    // change the length of a countdown that is already running.
+    fn now(&self) -> SystemTime {
+        self.launch_time + self.launch_instant.elapsed()
+    }
+
+    fn water_interval(&self) -> Option<Duration> {
+        self.water_enabled
+            .then(|| Duration::from_secs(u64::from(self.water_minutes) * 60))
     }
 
     pub unsafe fn open_settings(&mut self, command: i32, language: Language) {
@@ -288,12 +300,17 @@ impl ReminderUi {
                 _ => (),
             }
             if !timer && changed {
-                self.schedule_water();
+                self.state
+                    .set_water_interval(self.water_interval(), self.now());
             }
         } else if source == self.timer {
             match command {
                 TIMER_ACTION if self.timer_enabled => self.toggle_timer(),
                 RESET => self.state.reset_timer(),
+                CLOSE => {
+                    self.state.timer_hidden = true;
+                    ShowWindow(self.timer, SW_HIDE);
+                }
                 _ => (),
             }
         } else if command == DISMISS_ALERT {
@@ -308,14 +325,14 @@ impl ReminderUi {
     }
 
     fn toggle_timer(&mut self) {
-        self.state
-            .toggle_timer(Instant::now(), self.timer_duration());
+        self.state.toggle_timer(self.now(), self.timer_duration());
     }
 
     unsafe fn show_timer(&mut self, language: Language) {
         if !self.timer_enabled {
             return;
         }
+        self.state.timer_hidden = false;
         if self.timer.is_null() {
             self.timer = create(self.owner, Kind::Timer, language, cursor_monitor());
         }
@@ -401,7 +418,7 @@ impl ReminderUi {
     }
 
     pub unsafe fn update(&mut self, language: Language) {
-        let now = Instant::now();
+        let now = self.now();
         self.state.update(now);
         let (action, status, visual) = match self.state.countdown {
             Countdown::Idle => ("Start", "Ready to start", ON),
@@ -767,6 +784,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         WM_CLOSE => {
             if kind.alert() {
                 post_command(hwnd, DISMISS_ALERT);
+            } else if kind == Kind::Timer {
+                post_command(hwnd, CLOSE);
             } else {
                 if kind.settings() {
                     post_command(hwnd, MINUTES);

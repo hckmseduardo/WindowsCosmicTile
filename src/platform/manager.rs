@@ -8,6 +8,7 @@ use cosmitile::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::{self, Write},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -73,6 +74,7 @@ struct WindowMinimum {
 pub struct Manager {
     pub keep_awake: super::keep_awake::KeepAwake,
     pub reminders: super::reminders::ReminderUi,
+    saved_reminders: crate::reminders::Reminders,
     pub hwnd: HWND,
     pub brand_icon: HICON,
     pub monitors: Vec<Monitor>,
@@ -114,6 +116,7 @@ impl Manager {
         let mut result = Self {
             keep_awake: super::keep_awake::KeepAwake::default(),
             reminders: super::reminders::ReminderUi::new(hwnd),
+            saved_reminders: crate::reminders::Reminders::default(),
             hwnd,
             brand_icon,
             monitors: monitors(),
@@ -161,6 +164,10 @@ impl Manager {
                     "auto_updates" => self.auto_updates = value != "false",
                     "last_update_check" => self.last_update_check = value.parse().unwrap_or(0),
                     "declined_update" => self.declined_update = value.to_string(),
+                    "reminder_state_v1" => {
+                        self.saved_reminders = serde_json::from_str(value).unwrap_or_default();
+                        self.reminders.state = self.saved_reminders;
+                    }
                     "timer_enabled" => self.reminders.timer_enabled = value == "true",
                     "water_enabled" => self.reminders.water_enabled = value == "true",
                     "timer_minutes" => {
@@ -186,25 +193,33 @@ impl Manager {
             }
         }
     }
-    pub fn save_settings(&self) {
-        if let Some(path) = Self::settings_path() {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(
-                path,
-                format!(
-                    "language={}\ngap={}\nhint={}\ncolor={}\nauto_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\n",
-                    self.language.code(),
-                    self.gap,
-                    self.hint_enabled,
-                    self.hint.color,
-                    self.auto_updates, self.last_update_check, self.declined_update,
-                    self.reminders.timer_enabled, self.reminders.water_enabled,
-                    self.reminders.timer_minutes, self.reminders.water_minutes
-                ),
-            );
+    pub fn save_changed_reminders(&mut self) {
+        if self.reminders.state != self.saved_reminders {
+            self.save_settings();
         }
+    }
+    pub fn save_settings(&mut self) {
+        if self.write_settings().is_ok() {
+            self.saved_reminders = self.reminders.state;
+        }
+    }
+    fn write_settings(&self) -> io::Result<()> {
+        let path = Self::settings_path().ok_or(io::ErrorKind::NotFound)?;
+        let parent = path.parent().ok_or(io::ErrorKind::NotFound)?;
+        fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        let session = serde_json::to_string(&self.reminders.state)?;
+        let settings = format!(
+            "language={}\ngap={}\nhint={}\ncolor={}\nauto_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\nreminder_state_v1={session}\n",
+            self.language.code(), self.gap, self.hint_enabled, self.hint.color,
+            self.auto_updates, self.last_update_check, self.declined_update,
+            self.reminders.timer_enabled, self.reminders.water_enabled,
+            self.reminders.timer_minutes, self.reminders.water_minutes
+        );
+        file.write_all(settings.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        Ok(())
     }
     pub unsafe fn focused_id(&self) -> Option<isize> {
         self.command_target.or_else(|| {

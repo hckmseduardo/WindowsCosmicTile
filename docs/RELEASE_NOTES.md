@@ -1,8 +1,7 @@
-# CosmicTile v0.2.8
+# CosmicTile v0.2.9
 
-- **Floating timer.** Open its own tray menu entry to set the duration and start the countdown. The dark floating card shows the remaining time and a cyan progress bar. An orange alert appears when time runs out.
-- **Water reminder.** Open its own tray menu entry to set the interval. A blue alert appears at each reminder. Choose **I drank** to dismiss it and keep the next reminder on schedule.
+Open **Developer cleanup** from the Windows tray to see how much space old temporary files, developer logs and the npm, NuGet and Visual Studio caches occupy. Choose the categories to clean and confirm with **Clean selected**. The result shows the space released, the files removed and the items skipped.
 
-Both options start off and can be enabled independently from the tray.
+You can add a folder for manual cleanup or protect a folder and its contents. Optional weekly cleanup runs while CosmicTile is open and covers the built-in categories you select. It starts turned off.
 
 On v0.2.3 or later, choose **Check for updates** from the tray. On v0.2.2 or earlier, replace your current copy with the matching Windows x64 or ARM64 download.

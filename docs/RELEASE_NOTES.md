@@ -1,7 +1,7 @@
-# CosmicTile v0.2.7
+# CosmicTile v0.2.8
 
-- **Floating countdown.** Set a duration in minutes and move the timer where you want it. Pause, resume, or hide it while it runs. An orange alert appears when time runs out.
-- **Hydration reminders.** Set an interval in minutes. A blue alert appears at each reminder. Choose **I drank** to dismiss it and keep the next reminder on schedule.
+- **Floating timer.** Open its own tray menu entry to set the duration and start the countdown. The dark floating card shows the remaining time and a cyan progress bar. An orange alert appears when time runs out.
+- **Water reminder.** Open its own tray menu entry to set the interval. A blue alert appears at each reminder. Choose **I drank** to dismiss it and keep the next reminder on schedule.
 
 Both options start off and can be enabled independently from the tray.
 

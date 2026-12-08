@@ -99,7 +99,10 @@ Owned windows and the standard Win32 dialog class `#32770` are excluded, alongsi
 
 ### Floating timer and water reminders
 
-From the tray menu, open **Timers and reminders**, enable either option, set the number of minutes, and click **Apply**. Use the floating timer to start, pause, resume, or reset the countdown. Closing its window keeps the countdown running. Use **Show floating timer** to bring it back. The countdown ends with an orange alert. Water reminders show a blue alert on the chosen schedule. **I drank** dismisses the current reminder.
+The tray menu has separate **Floating timer** and **Water reminder** entries. Each option is off by default. Open its settings to turn it on and set the number of minutes with the step buttons or by typing a value and pressing Enter.
+
+- Start the **floating timer** in settings or on the floating card. Drag the card by its header, pause or reset from the footer, or hide it while it counts down. **Show floating timer** in its settings brings the card back. An orange alert appears when time runs out.
+- Set how often the blue **water reminder** appears. **I drank** dismisses the current alert while the next reminder stays on schedule.
 
 ### Appearance and language
 

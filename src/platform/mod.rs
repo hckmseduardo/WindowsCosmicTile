@@ -181,18 +181,16 @@ unsafe fn show_menu(manager: &mut Manager) {
     );
     append(
         menu,
-        reminders::OPEN_SETTINGS as usize,
-        language.text("Timers and reminders"),
-        false,
+        reminders::OPEN_TIMER_SETTINGS as usize,
+        language.text("Floating timer"),
+        manager.reminders.timer_enabled,
     );
-    if manager.reminders.timer_enabled {
-        append(
-            menu,
-            reminders::SHOW_TIMER as usize,
-            language.text("Show floating timer"),
-            false,
-        );
-    }
+    append(
+        menu,
+        reminders::OPEN_WATER_SETTINGS as usize,
+        language.text("Water reminder"),
+        manager.reminders.water_enabled,
+    );
     append(menu, 13, language.text("Check for updates"), false);
     append(menu, 15, language.text("Release notes on GitHub"), false);
     append(
@@ -370,8 +368,8 @@ unsafe fn command(manager: &mut Manager, id: i32) {
                 [Language::English, Language::French, Language::Portuguese][(id - 90) as usize];
             manager.reminders.language_changed(manager.language);
         }
-        reminders::OPEN_SETTINGS | reminders::SHOW_TIMER => {
-            manager.reminders.command(id, manager.language);
+        reminders::OPEN_TIMER_SETTINGS | reminders::OPEN_WATER_SETTINGS => {
+            manager.reminders.open_settings(id, manager.language);
         }
         100..=199 => {
             if let Some(monitor) = manager.monitors.get((id - 100) as usize) {
@@ -514,7 +512,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         REMINDER_COMMAND => {
             with_state(|s| {
-                if s.reminders.command(w as i32, s.language) {
+                if s.reminders.command(w as i32, l as HWND, s.language) {
                     s.save_settings();
                 }
             });

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.8
+
+- Give the floating timer and water reminder separate tray menu entries and settings.
+- Match the approved preview with a dark timer card, cyan countdown and progress bar, and separate orange and blue alerts.
+
 ## 0.2.7
 
 - Add an optional floating countdown with a visual alert when time runs out.

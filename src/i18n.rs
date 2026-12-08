@@ -87,6 +87,8 @@ impl Language {
             (Self::Portuguese, "Check for updates") => "Verificar atualizações",
             (Self::French, "Automatically check for updates") => "Rechercher automatiquement les mises à jour",
             (Self::Portuguese, "Automatically check for updates") => "Verificar atualizações automaticamente",
+            (Self::French, "Automatically install updates and restart CosmicTile") => "Installer les mises à jour et redémarrer CosmicTile automatiquement",
+            (Self::Portuguese, "Automatically install updates and restart CosmicTile") => "Instalar atualizações e reiniciar o CosmicTile automaticamente",
             (Self::French, "Update available") => "Mise à jour disponible",
             (Self::Portuguese, "Update available") => "Atualização disponível",
             (Self::French, "Install this update now? CosmicTile will restart when the update is ready.") => "Installer cette mise à jour maintenant ? CosmicTile redémarrera quand elle sera prête.",

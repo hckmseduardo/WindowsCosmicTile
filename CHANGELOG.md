@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.12
+
+- Optionally install verified updates in place and restart CosmicTile automatically. The tray keeps your choice across launches.
+
 ## 0.2.11
 
 - Remember the Keep awake setting across app and computer restarts. Quitting releases the power request until the next launch.

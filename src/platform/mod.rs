@@ -207,6 +207,12 @@ unsafe fn show_menu(manager: &mut Manager) {
         language.text("Automatically check for updates"),
         manager.auto_updates,
     );
+    append(
+        menu,
+        18,
+        language.text("Automatically install updates and restart CosmicTile"),
+        manager.auto_install_updates,
+    );
     if manager.conflicts > 0 {
         append(
             menu,
@@ -331,6 +337,16 @@ unsafe fn command(manager: &mut Manager, id: i32) {
         }
         14 => {
             manager.auto_updates = !manager.auto_updates;
+            if !manager.auto_updates {
+                manager.auto_install_updates = false;
+            }
+        }
+        18 => {
+            manager.auto_install_updates = !manager.auto_install_updates;
+            if manager.auto_install_updates {
+                manager.auto_updates = true;
+                start_update_check(manager, false);
+            }
         }
         15 => {
             open_web_page(
@@ -414,8 +430,25 @@ unsafe fn update_message(manager: &mut Manager, key: &'static str, icon: u32) {
         MB_OK | icon,
     );
 }
+unsafe fn confirm_update(manager: &mut Manager, version: &str, notes: &str) -> bool {
+    let text = format!(
+        "CosmicTile v{version}\n\n{}\n\n{}",
+        cosmitile::updates::note_summary(notes),
+        manager
+            .language
+            .text("Install this update now? CosmicTile will restart when the update is ready."),
+    );
+    manager.set_resize(false);
+    MessageBoxW(
+        manager.hwnd,
+        wide(&text).as_ptr(),
+        wide(manager.language.text("Update available")).as_ptr(),
+        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+    ) == IDYES
+}
+
 unsafe fn poll_updates(manager: &mut Manager) {
-    use cosmitile::updates::Event;
+    use cosmitile::updates::{Event, UpdateAction};
     while let Some(event) = manager.updater.poll() {
         match event {
             Event::Checked {
@@ -423,50 +456,50 @@ unsafe fn poll_updates(manager: &mut Manager) {
                 result: Ok(Some(release)),
             } => {
                 let version = release.version.to_string();
-                if !manual && (!manager.auto_updates || manager.declined_update == version) {
-                    manager.updater.consent(None);
+                let action = UpdateAction::for_release(
+                    manual, manager.auto_updates, manager.auto_install_updates,
+                    manager.declined_update == version,
+                );
+                if action == UpdateAction::Skip {
+                    manager.updater.consent(None, false);
                     continue;
                 }
-                let text = format!(
-                    "CosmicTile v{version}\n\n{}\n\n{}",
-                    cosmitile::updates::note_summary(&release.notes),
-                    manager.language.text("Install this update now? CosmicTile will restart when the update is ready."),
-                );
-                manager.set_resize(false);
-                let approved = MessageBoxW(
-                    manager.hwnd,
-                    wide(&text).as_ptr(),
-                    wide(manager.language.text("Update available")).as_ptr(),
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-                ) == IDYES;
+                let automatic = action == UpdateAction::Install;
+                let approved = automatic || confirm_update(manager, &version, &release.notes);
                 if approved && !installer::can_install() {
-                    manager.updater.consent(None);
+                    manager.updater.consent(None, false);
                     update_message(manager, "Open CosmicTile without administrator permissions to install updates.", MB_ICONINFORMATION);
                 } else if approved {
                     match std::env::current_exe() {
-                        Ok(executable) => manager.updater.consent(Some(executable)),
+                        Ok(executable) => manager.updater.consent(Some(executable), automatic),
                         Err(_) => {
-                            manager.updater.consent(None);
+                            manager.updater.consent(None, false);
                             update_message(manager, "Could not locate the installed executable.", MB_ICONERROR);
                         }
                     }
                 } else {
                     manager.declined_update = version;
                     manager.save_settings();
-                    manager.updater.consent(None);
+                    manager.updater.consent(None, false);
                 }
             }
             Event::Checked { manual: true, result: Ok(None) } => update_message(manager, "No newer compatible release is available.", MB_ICONINFORMATION),
             Event::Checked { manual: true, result: Err(_) } => update_message(manager, "Could not check for updates. Please try again later.", MB_ICONERROR),
             Event::Checked { .. } => (),
-            Event::Downloaded(Ok(update)) => {
+            Event::Downloaded { automatic: true, .. } if !manager.auto_install_updates => (),
+            Event::Downloaded { automatic, version, result: Ok(update) } => {
                 if installer::start(update, manager.language, &manager.policy.active).is_ok() {
+                    if automatic {
+                        // If the new version rolls back, retry only on a manual check.
+                        manager.declined_update = version.to_string();
+                        manager.save_settings();
+                    }
                     PostMessageW(manager.hwnd, WM_CLOSE, 0, 0);
                 } else {
                     update_message(manager, "Could not install the update. Please try again.", MB_ICONERROR);
                 }
             }
-            Event::Downloaded(Err(_)) => update_message(manager, "Could not prepare the update. Check your connection and write access to the app folder, then retry.", MB_ICONERROR),
+            Event::Downloaded { result: Err(_), .. } => update_message(manager, "Could not prepare the update. Check your connection and write access to the app folder, then retry.", MB_ICONERROR),
         }
     }
 }

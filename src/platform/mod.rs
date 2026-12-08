@@ -547,7 +547,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         WM_ENDSESSION => {
             if w != 0 {
                 with_state(|s| {
-                    s.keep_awake.disable();
+                    s.keep_awake.release();
                     s.restore_all();
                 });
             }
@@ -555,7 +555,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         WM_CLOSE => {
             with_state(|s| {
-                s.keep_awake.disable();
+                s.keep_awake.release();
                 s.restore_all();
             });
             DestroyWindow(hwnd);

@@ -155,12 +155,14 @@ impl Manager {
         })
     }
     fn load_settings(&mut self) {
+        let mut keep_awake = false;
         let content = Self::settings_path()
             .and_then(|path| fs::read_to_string(path).ok())
             .unwrap_or_default();
         for line in content.lines() {
             if let Some((key, value)) = line.split_once('=') {
                 match key {
+                    "keep_awake" => keep_awake = value == "true",
                     "auto_updates" => self.auto_updates = value != "false",
                     "last_update_check" => self.last_update_check = value.parse().unwrap_or(0),
                     "declined_update" => self.declined_update = value.to_string(),
@@ -192,6 +194,7 @@ impl Manager {
                 }
             }
         }
+        self.keep_awake = super::keep_awake::KeepAwake::from_preference(keep_awake);
     }
     pub fn save_changed_reminders(&mut self) {
         if self.reminders.state != self.saved_reminders {
@@ -210,8 +213,8 @@ impl Manager {
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         let session = serde_json::to_string(&self.reminders.state)?;
         let settings = format!(
-            "language={}\ngap={}\nhint={}\ncolor={}\nauto_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\nreminder_state_v1={session}\n",
-            self.language.code(), self.gap, self.hint_enabled, self.hint.color,
+            "language={}\ngap={}\nhint={}\ncolor={}\nkeep_awake={}\nauto_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\nreminder_state_v1={session}\n",
+            self.language.code(), self.gap, self.hint_enabled, self.hint.color, self.keep_awake.preferred(),
             self.auto_updates, self.last_update_check, self.declined_update,
             self.reminders.timer_enabled, self.reminders.water_enabled,
             self.reminders.timer_minutes, self.reminders.water_minutes

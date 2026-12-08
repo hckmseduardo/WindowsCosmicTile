@@ -1,7 +1,5 @@
-# CosmicTile v0.2.10
+# CosmicTile v0.2.11
 
-The floating timer now counts time spent with CosmicTile closed, including a Windows restart. A paused timer keeps its remaining time. If a countdown finishes while the app is closed, its alert appears when you reopen it.
-
-Water reminders keep their configured interval, last notification and next scheduled time. If you miss several reminders, reopening shows one alert and the next reminder stays on schedule.
+CosmicTile remembers your **Keep awake** choice. If you enable it, CosmicTile keeps the PC awake again the next time the app opens, including after a Windows restart. Turn it off and it stays off on the next launch. Quitting releases the power request.
 
 On v0.2.3 or later, choose **Check for updates** from the tray. On v0.2.2 or earlier, replace your current copy with the matching Windows x64 or ARM64 download.

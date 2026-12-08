@@ -11,18 +11,18 @@ Independent monitors · Visible focus · Keyboard resizing · No web runtime
 
 [![Windows builds](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml/badge.svg)](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml)
 
-[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.8) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
+[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.9) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
 
 </div>
 
-> **v0.2.8 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
+> **v0.2.9 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
 
 ## Choose your download
 
 | Your computer | Native package |
 | --- | --- |
-| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.8/WindowsCosmicTile-v0.2.8-windows-x64.zip) |
-| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.8/WindowsCosmicTile-v0.2.8-windows-arm64.zip) |
+| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.9/WindowsCosmicTile-v0.2.9-windows-x64.zip) |
+| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.9/WindowsCosmicTile-v0.2.9-windows-arm64.zip) |
 
 The ARM64 file is built for `aarch64-pc-windows-msvc`; it is not a renamed x64 executable. Both are 64-bit builds. The app targets current Windows 10/11 desktop systems; Windows 11 is recommended, particularly on ARM. Windows 10 application compatibility has not been interactively validated.
 
@@ -66,7 +66,7 @@ The executable is **not Authenticode signed**. SmartScreen can warn about an unk
 Every release ZIP has a matching `.sha256` file:
 
 ```powershell
-Get-FileHash .\WindowsCosmicTile-v0.2.8-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\WindowsCosmicTile-v0.2.9-windows-x64.zip -Algorithm SHA256
 ```
 
 Compare the hash with the text in the corresponding checksum file.
@@ -103,6 +103,22 @@ The tray menu has separate **Floating timer** and **Water reminder** entries. Ea
 
 - Start the **floating timer** in settings or on the floating card. Drag the card by its header, pause or reset from the footer, or hide it while it counts down. **Show floating timer** in its settings brings the card back. An orange alert appears when time runs out.
 - Set how often the blue **water reminder** appears. **I drank** dismisses the current alert while the next reminder stays on schedule.
+
+### Developer cleanup
+
+Open **Developer cleanup** from the tray to scan your local disk. Each row shows the allocated space of eligible files and a bar scaled to the largest category. Check the categories to include, then choose **Clean selected** and confirm. The result shows allocated space released, files removed and items skipped. **Analyze** refreshes the inventory without deleting anything.
+
+| Category | Included files |
+| --- | --- |
+| Temporary files | `.tmp` and `.temp` files in the standard per-user Windows Temp folder, last modified at least seven days ago |
+| Developer logs | `.log` files at least seven days old in npm’s default log folder and VS Code’s per-user logs |
+| npm and NuGet | npm’s default `_cacache` and NuGet’s default HTTP `v3-cache`; a later build may need to download cached data again |
+| Visual Studio | Each local instance’s `ComponentModelCache`, when Visual Studio is closed |
+| Custom folders | Eligible files inside dedicated folders you add, including their subfolders |
+
+Use **Add cleanup folder** for disposable output, or **Protect a folder** to exclude an entire subtree. Removing a rule changes the selection only. Cleanup preserves the folder structure and skips reparse points, source-control roots, files in use, files with multiple hard links, and files changed since the scan.
+
+Optional **weekly cleanup** runs the selected built-in categories after seven days, when CosmicTile is running and the cleanup window is closed. Protected folders apply to both manual and weekly jobs. Custom folders require manual confirmation. Folder rules, selection, schedule and the last result are stored locally in `%APPDATA%\WindowsCosmicTile\cleanup.json`.
 
 ### Appearance and language
 

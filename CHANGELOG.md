@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.9
+
+- Add Developer cleanup to the tray. Analyze disk usage by category, choose files by category or folder, and see how much space the cleanup released.
+- Protect folders from cleanup and optionally schedule a weekly cleanup of selected built-in categories while CosmicTile is running.
+
 ## 0.2.8
 
 - Give the floating timer and water reminder separate tray menu entries and settings.

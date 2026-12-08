@@ -1,4 +1,5 @@
 //! Win32 UI thread, notification icon, hotkeys and window event delivery.
+mod cleanup;
 mod desktop;
 mod hotkeys;
 mod indicator;
@@ -191,6 +192,12 @@ unsafe fn show_menu(manager: &mut Manager) {
         language.text("Water reminder"),
         manager.reminders.water_enabled,
     );
+    append(
+        menu,
+        cleanup::OPEN as usize,
+        language.text("Developer cleanup"),
+        false,
+    );
     append(menu, 13, language.text("Check for updates"), false);
     append(menu, 15, language.text("Release notes on GitHub"), false);
     append(
@@ -366,8 +373,10 @@ unsafe fn command(manager: &mut Manager, id: i32) {
         90..=92 => {
             manager.language =
                 [Language::English, Language::French, Language::Portuguese][(id - 90) as usize];
+            cleanup::language_changed(manager.hwnd, manager.language);
             manager.reminders.language_changed(manager.language);
         }
+        cleanup::OPEN => cleanup::open(manager.hwnd, manager.language),
         reminders::OPEN_TIMER_SETTINGS | reminders::OPEN_WATER_SETTINGS => {
             manager.reminders.open_settings(id, manager.language);
         }
@@ -481,6 +490,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             TICKS.with(|tick| {
                 let next = tick.get().wrapping_add(1);
                 tick.set(next);
+                if next % 8 == 0 {
+                    cleanup::tick();
+                }
                 with_state(|s| {
                     s.reminders.update(s.language);
                     poll_updates(s);
@@ -631,6 +643,9 @@ pub fn run(restart: Option<installer::Restart>) {
         }
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+            if cleanup::translate(&mut message) {
+                continue;
+            }
             let mut handled = false;
             with_state(|s| handled = s.reminders.translate(&mut message));
             if !handled {

@@ -104,6 +104,22 @@ The tray menu has separate **Floating timer** and **Water reminder** entries. Ea
 - Start the **floating timer** in settings or on the floating card. Drag the card by its header, pause or reset from the footer, or hide it while it counts down. **Show floating timer** in its settings brings the card back. An orange alert appears when time runs out.
 - Set how often the blue **water reminder** appears. **I drank** dismisses the current alert while the next reminder stays on schedule.
 
+### Developer cleanup
+
+Open **Developer cleanup** from the tray to scan your local disk. Each row shows the allocated space of eligible files and a bar scaled to the largest category. Check the categories to include, then choose **Clean selected** and confirm. The result shows allocated space released, files removed and items skipped. **Analyze** refreshes the inventory without deleting anything.
+
+| Category | Included files |
+| --- | --- |
+| Temporary files | `.tmp` and `.temp` files in the standard per-user Windows Temp folder, last modified at least seven days ago |
+| Developer logs | `.log` files at least seven days old in npm’s default log folder and VS Code’s per-user logs |
+| npm and NuGet | npm’s default `_cacache` and NuGet’s default HTTP `v3-cache`; a later build may need to download cached data again |
+| Visual Studio | Each local instance’s `ComponentModelCache`, when Visual Studio is closed |
+| Custom folders | Eligible files inside dedicated folders you add, including their subfolders |
+
+Use **Add cleanup folder** for disposable output, or **Protect a folder** to exclude an entire subtree. Removing a rule changes the selection only. Cleanup preserves the folder structure and skips reparse points, source-control roots, files in use, files with multiple hard links, and files changed since the scan.
+
+Optional **weekly cleanup** runs the selected built-in categories after seven days, when CosmicTile is running and the cleanup window is closed. Protected folders apply to both manual and weekly jobs. Custom folders require manual confirmation. Folder rules, selection, schedule and the last result are stored locally in `%APPDATA%\WindowsCosmicTile\cleanup.json`.
+
 ### Appearance and language
 
 Use the tray menu to change **Gap**, **Hint color**, or **Active window hint**. Choose **Language → English / Français / Português** for the app's tray labels and action descriptions. Keyboard key names and Windows-provided buttons may follow system conventions.

@@ -111,6 +111,7 @@ pub struct Manager {
     pub previous_focus: Option<isize>,
     pub command_target: Option<isize>,
     pub hint: Indicator,
+    layout_overlay: super::layout_overlay::LayoutOverlay,
     pub hint_enabled: bool,
     pub resize: bool,
     pub gap: i32,
@@ -157,6 +158,7 @@ impl Manager {
             previous_focus: None,
             command_target: None,
             hint: Indicator::new(),
+            layout_overlay: super::layout_overlay::LayoutOverlay::new(hwnd),
             hint_enabled: true,
             resize: false,
             gap: 10,
@@ -698,7 +700,19 @@ impl Manager {
         self.page_preferences.get(key).copied().unwrap_or_default()
     }
 
-    pub unsafe fn set_page_layout(&mut self, key: &str, layout: PageLayout) {
+    pub unsafe fn select_layout(&mut self, key: &str, layout: PageLayout) {
+        self.set_page_layout(key, layout);
+        if let Some(display) = self
+            .monitors
+            .iter()
+            .find(|m| m.id == key && self.policy.enabled(key))
+        {
+            self.layout_overlay
+                .preset(display.work, layout, self.language);
+        }
+    }
+
+    unsafe fn set_page_layout(&mut self, key: &str, layout: PageLayout) {
         if self.page_layout(key) == layout {
             return;
         }
@@ -1087,7 +1101,19 @@ impl Manager {
     pub unsafe fn rotate(&mut self) {
         if let Some((id, key)) = self.current() {
             if let Some(tree) = self.layouts.get_mut(&key).and_then(Pages::current_mut) {
-                *tree = tree.rotated(id);
+                let rotated = tree.rotated(id);
+                if rotated == *tree {
+                    return;
+                }
+                let previous = std::mem::replace(tree, rotated);
+                if let Some(display) = self.monitors.iter().find(|m| m.id == key) {
+                    self.layout_overlay.rotation(
+                        display.work,
+                        previous,
+                        tree.clone(),
+                        self.language,
+                    );
+                }
                 self.apply();
             }
         }

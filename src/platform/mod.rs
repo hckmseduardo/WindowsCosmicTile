@@ -6,6 +6,7 @@ mod indicator;
 pub(crate) mod installer;
 mod keep_awake;
 mod layout_menu;
+mod layout_overlay;
 mod manager;
 mod reminders;
 mod update_prompt;
@@ -129,6 +130,21 @@ unsafe fn show_menu(manager: &mut Manager) {
     {
         let positions = CreatePopupMenu();
         layout_menu.populate(positions, manager.page_layout(&display.id), language);
+        AppendMenuW(positions, MF_SEPARATOR, 0, null());
+        for (id, label, keys) in [
+            (42, "Next layout", "Ctrl+Alt+L"),
+            (43, "Previous layout", "Ctrl+Alt+Shift+L"),
+        ] {
+            append(
+                positions,
+                id,
+                &format!("{}\t{keys}", language.text(label)),
+                false,
+            );
+            if !manager.policy.enabled(&display.id) {
+                EnableMenuItem(positions, id as u32, MF_BYCOMMAND | MF_GRAYED);
+            }
+        }
         AppendMenuW(positions, MF_SEPARATOR, 0, null());
         for (index, (label, key)) in [
             ("Swap left", "Left"),
@@ -308,14 +324,14 @@ unsafe fn show_menu(manager: &mut Manager) {
     DestroyMenu(menu);
     if selected > 0 {
         let layout = layout_menu.choice(selected);
-        if layout.is_some() || matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=41) {
+        if layout.is_some() || matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=43) {
             if let Some(id) = manager.command_target {
                 SetForegroundWindow(id as HWND);
             }
         }
         if let Some(layout) = layout {
             if let Some(display) = layout_display {
-                manager.set_page_layout(&display, layout);
+                manager.select_layout(&display, layout);
                 manager.save_settings();
             }
         } else {
@@ -339,6 +355,8 @@ unsafe fn help(manager: &Manager) {
         ("↑ / ↓ (R)", "Decrease/increase height"),
         ("Escape / Enter", "Exit resize mode"),
         ("Ctrl+Alt+O", "Rotate split"),
+        ("Ctrl+Alt+L", "Next layout"),
+        ("Ctrl+Alt+Shift+L", "Previous layout"),
         ("Ctrl+Alt+M", "Move to next display"),
         ("Ctrl+Alt+H", "Active window hint"),
     ];
@@ -435,6 +453,14 @@ unsafe fn command(manager: &mut Manager, id: i32) {
         40 | 41 => {
             if let Some(key) = manager.focused_monitor() {
                 manager.turn_page(&key, id == 41);
+            }
+        }
+        42 | 43 => {
+            if let Some(key) = manager
+                .focused_monitor()
+                .filter(|key| manager.policy.enabled(key))
+            {
+                manager.select_layout(&key, manager.page_layout(&key).adjacent(id == 42));
             }
         }
         50 => manager.resize_axis(Axis::Horizontal, 0.04),

@@ -66,6 +66,8 @@ macro_rules! layouts {
             $($($name,)+)+
         }
 
+        const CATALOG: &[PageLayout] = &[PageLayout::Automatic, $($(PageLayout::$name,)+)+];
+
         pub const GROUPS: &[PresetGroup] = &[
             $(PresetGroup {
                 capacity: $count,
@@ -143,6 +145,16 @@ layouts! {
 }
 
 impl PageLayout {
+    /// Previous and next choices follow the order of the tray menu and wrap.
+    pub fn adjacent(self, forward: bool) -> Self {
+        let index = CATALOG
+            .iter()
+            .position(|&choice| choice == self)
+            .expect("all presets are in the catalog");
+        let step = if forward { 1 } else { CATALOG.len() - 1 };
+        CATALOG[(index + step) % CATALOG.len()]
+    }
+
     pub fn capacity(self) -> usize {
         self.definition().0
     }
@@ -172,5 +184,23 @@ impl PageLayout {
                 }
             })
             .expect("populated page")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_navigation_matches_every_tray_choice_in_both_directions() {
+        let mut current = PageLayout::Automatic;
+        for expected in GROUPS.iter().flat_map(|group| group.layouts) {
+            let next = current.adjacent(true);
+            assert_eq!(&next, expected);
+            assert_eq!(next.adjacent(false), current);
+            current = next;
+        }
+        assert_eq!(current.adjacent(true), PageLayout::Automatic);
+        assert_eq!(PageLayout::Automatic.adjacent(false), current);
     }
 }

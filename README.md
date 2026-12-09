@@ -177,6 +177,7 @@ If you use v0.2.2 or earlier, install the current preview manually to get in-app
 | `Escape / Enter` in resize mode | Exit resize mode |
 | `Ctrl + Alt + = / -` | Increase/decrease width |
 | `Ctrl + Alt + Shift + = / -` | Increase/decrease height |
+| `Ctrl + Alt + L / Ctrl + Alt + Shift + L` | Next / previous layout on the active display. A three-second overlay highlights your choice between the neighboring layouts. |
 | `Ctrl + Alt + O` | Rotate the focused window's split |
 | `Ctrl + Alt + M` | Move to the next display |
 | `Ctrl + Alt + H` | Toggle the active-window hint |

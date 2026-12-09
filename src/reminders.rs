@@ -1,4 +1,6 @@
+use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,7 +12,54 @@ pub enum Countdown {
     Finished,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drink {
+    pub confirmed_at: SystemTime,
+    pub milliliters: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hydration {
+    pub serving_ml: u32,
+    pub drinks: Rc<Vec<Drink>>,
+}
+
+impl Default for Hydration {
+    fn default() -> Self {
+        Self {
+            serving_ml: 250,
+            drinks: Rc::default(),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WaterTotals {
+    pub today: u64,
+    pub week: u64,
+    pub all: u64,
+}
+
+impl Hydration {
+    pub fn totals(&self, today: NaiveDate) -> WaterTotals {
+        let mut totals = WaterTotals::default();
+        for drink in self.drinks.iter() {
+            let day = DateTime::<Local>::from(drink.confirmed_at).date_naive();
+            let days_ago = (today - day).num_days();
+            let ml = u64::from(drink.milliliters);
+            totals.all += ml;
+            if (0..7).contains(&days_ago) {
+                totals.week += ml;
+            }
+            if days_ago == 0 {
+                totals.today += ml;
+            }
+        }
+        totals
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reminders {
     pub countdown: Countdown,
@@ -18,6 +67,7 @@ pub struct Reminders {
     pub timer_hidden: bool,
     pub timer_alert: bool,
     pub water_alert: bool,
+    pub hydration: Hydration,
     last_water_notification: Option<SystemTime>,
     water_due: Option<SystemTime>,
     water_interval: Option<Duration>,
@@ -108,6 +158,19 @@ impl Reminders {
         }
     }
 
+    pub fn respond_to_water(&mut self, drank: bool, at: SystemTime) {
+        if !self.water_alert {
+            return;
+        }
+        if drank {
+            Rc::make_mut(&mut self.hydration.drinks).push(Drink {
+                confirmed_at: at,
+                milliliters: self.hydration.serving_ml,
+            });
+        }
+        self.water_alert = false;
+    }
+
     pub fn water_remaining(&self, now: SystemTime) -> Option<Duration> {
         self.water_due
             .map(|deadline| deadline.duration_since(now).unwrap_or_default())
@@ -184,6 +247,64 @@ mod tests {
         assert!(disabled.water_due.is_none() && !disabled.water_alert && !disabled.timer_alert);
         state.reset_timer();
         assert_eq!(reopen(&state, true, None, later).countdown, Countdown::Idle);
+    }
+
+    #[test]
+    fn only_confirmation_records_one_drink_and_preserves_the_schedule() {
+        let mut state: Reminders = serde_json::from_str(r#"{"water_alert":false}"#).unwrap();
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let minute = Duration::from_secs(60);
+        state.set_water_interval(Some(minute), start);
+        state.update(start + minute);
+        state.respond_to_water(false, start + minute);
+        state.respond_to_water(true, start + minute);
+        assert!(state.hydration.drinks.is_empty());
+
+        let due = start + 2 * minute;
+        let clicked = due + Duration::from_secs(15);
+        state.update(due);
+        state.respond_to_water(true, clicked);
+        state.hydration.serving_ml = 400;
+        state.respond_to_water(true, clicked);
+        let mut restored = reopen(&state, false, Some(minute), clicked);
+        assert!(!restored.water_alert);
+        assert_eq!(restored.water_due, Some(due + minute));
+        restored.update(due + minute);
+        restored.respond_to_water(true, due + minute);
+        assert_eq!(
+            *restored.hydration.drinks,
+            vec![
+                Drink {
+                    confirmed_at: clicked,
+                    milliliters: 250
+                },
+                Drink {
+                    confirmed_at: due + minute,
+                    milliliters: 400
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn totals_use_calendar_days_and_include_the_first_day_of_the_week() {
+        use chrono::TimeZone;
+        let mut state = Reminders::default();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        for (day, hour, ml) in [(2, 23, 100), (3, 0, 200), (8, 23, 300), (9, 0, 400)] {
+            let at = Local.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap();
+            state.water_alert = true;
+            state.hydration.serving_ml = ml;
+            state.respond_to_water(true, at.into());
+        }
+        assert_eq!(
+            state.hydration.totals(today),
+            WaterTotals {
+                today: 400,
+                week: 900,
+                all: 1000
+            }
+        );
     }
 
     #[test]

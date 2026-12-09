@@ -155,7 +155,8 @@ pub(super) unsafe fn layout(hwnd: HWND, kind: Kind, dpi: i32) {
             scale(height, dpi),
             1,
         );
-        let selected = if id == CLOCK || (id == HEADING && kind != Kind::Timer) {
+        let selected = if matches!(id, CLOCK | STATISTICS) || (id == HEADING && kind != Kind::Timer)
+        {
             heading
         } else {
             regular
@@ -247,7 +248,7 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
 pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) -> HBRUSH {
     let visual = GetWindowLongPtrW(hwnd, VISUAL_SLOT);
     let colors = colors(kind, visual);
-    let background = if matches!(id, MINUTES | UNIT) {
+    let background = if matches!(id, MINUTES | UNIT | SERVING | HISTORY) {
         INPUT
     } else {
         colors.surface
@@ -332,10 +333,11 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
                     bordered(dc, area, radius, edge, surface);
                     (foreground, Some(action_icon(visual)))
                 }
-                DISMISS_ALERT => {
+                DISMISS_ALERT | SKIP_WATER => {
                     let surface = if pressed { colors.pressed } else { colors.tint };
                     bordered(dc, area, radius, colors.edge, surface);
-                    let icon = (kind == Kind::WaterAlert).then_some(Icon::Check);
+                    let icon =
+                        (kind == Kind::WaterAlert && id == DISMISS_ALERT).then_some(Icon::Check);
                     (colors.accent, icon)
                 }
                 _ => {

@@ -11,18 +11,18 @@ Independent monitors · Visible focus · Keyboard resizing · No web runtime
 
 [![Windows builds](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml/badge.svg)](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml)
 
-[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.15) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
+[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.16) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
 
 </div>
 
-> **v0.2.15 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
+> **v0.2.16 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
 
 ## Choose your download
 
 | Your computer | Native package |
 | --- | --- |
-| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.15/WindowsCosmicTile-v0.2.15-windows-x64.zip) |
-| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.15/WindowsCosmicTile-v0.2.15-windows-arm64.zip) |
+| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.16/WindowsCosmicTile-v0.2.16-windows-x64.zip) |
+| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.16/WindowsCosmicTile-v0.2.16-windows-arm64.zip) |
 
 The ARM64 file is built for `aarch64-pc-windows-msvc`; it is not a renamed x64 executable. Both are 64-bit builds. The app targets current Windows 10/11 desktop systems; Windows 11 is recommended, particularly on ARM. Windows 10 application compatibility has not been interactively validated.
 
@@ -66,7 +66,7 @@ The executable is **not Authenticode signed**. SmartScreen can warn about an unk
 Every release ZIP has a matching `.sha256` file:
 
 ```powershell
-Get-FileHash .\WindowsCosmicTile-v0.2.15-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\WindowsCosmicTile-v0.2.16-windows-x64.zip -Algorithm SHA256
 ```
 
 Compare the hash with the text in the corresponding checksum file.
@@ -119,7 +119,7 @@ Owned windows and the standard Win32 dialog class `#32770` are excluded, alongsi
 The tray menu has separate **Floating timer** and **Water reminder** entries. Each option is off by default. Open its settings to turn it on and set the number of minutes with the step buttons or by typing a value and pressing Enter.
 
 - Start the **floating timer** in settings or on the floating card. Drag the card by its header, pause or reset from the footer, or hide it while it counts down. **Show floating timer** in its settings brings the card back. An orange alert appears when time runs out.
-- Set how often the blue **water reminder** appears. **I drank** dismisses the current alert while the next reminder stays on schedule.
+- Set how often the blue **water reminder** appears. Choose **I drank** to log the time and the configured serving (initially 250 mL), or **Skip** to dismiss it. Both keep the next reminder on schedule. **Water reminder → Hydration statistics** shows the timestamp and volume of each confirmed drink, with totals for today, the last seven calendar days, and all time. The log is stored on this computer.
 
 Reopening CosmicTile after quitting or rebooting counts the time spent away. A paused timer stays paused. If the timer finished or a water reminder was missed, its alert appears on reopening. Missed water reminders produce one alert, and the next one keeps its original schedule.
 

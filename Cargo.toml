@@ -1,6 +1,6 @@
 [package]
 name = "windows-cosmic-tile"
-version = "0.2.15"
+version = "0.2.16"
 edition = "2021"
 rust-version = "1.85"
 description = "Native Win32 tiling window manager inspired by COSMIC"
@@ -16,7 +16,8 @@ name = "WindowsCosmicTile"
 path = "src/main.rs"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 semver = "1"
 sha2 = "0.10"

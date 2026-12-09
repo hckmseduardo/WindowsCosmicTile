@@ -195,7 +195,7 @@ impl Manager {
                     "declined_update" => self.declined_update = value.to_string(),
                     "reminder_state_v1" => {
                         self.saved_reminders = serde_json::from_str(value).unwrap_or_default();
-                        self.reminders.state = self.saved_reminders;
+                        self.reminders.state = self.saved_reminders.clone();
                     }
                     "timer_enabled" => self.reminders.timer_enabled = value == "true",
                     "water_enabled" => self.reminders.water_enabled = value == "true",
@@ -234,7 +234,7 @@ impl Manager {
     }
     pub fn save_settings(&mut self) {
         if self.write_settings().is_ok() {
-            self.saved_reminders = self.reminders.state;
+            self.saved_reminders = self.reminders.state.clone();
         }
     }
     fn write_settings(&self) -> io::Result<()> {

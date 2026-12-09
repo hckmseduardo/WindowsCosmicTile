@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.15
 
 - The daily update prompt offers separate actions to update, skip the version, or be reminded at the next daily check.
 

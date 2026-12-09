@@ -8,7 +8,7 @@ mod keep_awake;
 mod manager;
 mod reminders;
 
-use cosmitile::{core::Axis, i18n::Language};
+use cosmitile::{core::Axis, i18n::Language, pages::PageLayout};
 use desktop::{wide, APP_ICON_RESOURCE};
 use manager::Manager;
 use std::{
@@ -25,6 +25,12 @@ use windows_sys::Win32::{
 const TRAY: u32 = WM_APP + 1;
 const REFRESH: u32 = WM_APP + 2;
 const REMINDER_COMMAND: u32 = WM_APP + 3;
+const PAGE_LAYOUTS: [(PageLayout, &str); 4] = [
+    (PageLayout::Automatic, "Automatic (up to 4 windows)"),
+    (PageLayout::TwoColumns, "2 windows side by side"),
+    (PageLayout::MainAndStack, "3 windows: one left, two right"),
+    (PageLayout::Grid, "4 windows in a 2 × 2 grid"),
+];
 thread_local! {
     static STATE: RefCell<Option<Manager>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -69,12 +75,7 @@ unsafe fn append(menu: HMENU, id: usize, title: &str, checked: bool) {
     );
 }
 unsafe fn show_menu(manager: &mut Manager) {
-    let original = GetForegroundWindow();
-    manager.command_target = if original.is_null() {
-        None
-    } else {
-        Some(original as isize)
-    };
+    manager.command_target = manager.tray_target(GetForegroundWindow());
     manager.monitors = desktop::monitors();
     let menu = CreatePopupMenu();
     if menu.is_null() {
@@ -122,6 +123,56 @@ unsafe fn show_menu(manager: &mut Manager) {
         false,
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    let layout_display = manager.focused_monitor();
+    if let Some((index, display)) = manager
+        .monitors
+        .iter()
+        .enumerate()
+        .find(|(_, m)| Some(&m.id) == layout_display.as_ref())
+    {
+        let positions = CreatePopupMenu();
+        for (index, (layout, key)) in PAGE_LAYOUTS.iter().enumerate() {
+            append(
+                positions,
+                42 + index,
+                language.text(key),
+                manager.page_layout(&display.id) == *layout,
+            );
+        }
+        AppendMenuW(positions, MF_SEPARATOR, 0, null());
+        for (index, (label, key)) in [
+            ("Swap left", "Left"),
+            ("Swap up", "Up"),
+            ("Swap right", "Right"),
+            ("Swap down", "Down"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (_, dx, dy) = hotkeys::DIRECTIONS[index];
+            let id = 30 + index;
+            append(
+                positions,
+                id,
+                &format!(
+                    "{}\tCtrl+Alt+Shift+{}",
+                    language.text(label),
+                    language.text(key)
+                ),
+                false,
+            );
+            if manager.swap_pair(dx, dy).is_none() {
+                EnableMenuItem(positions, id as u32, MF_BYCOMMAND | MF_GRAYED);
+            }
+        }
+        let title = format!(
+            "{} · {} {}",
+            language.text("Window positions"),
+            language.text("Display"),
+            index + 1
+        );
+        AppendMenuW(menu, MF_POPUP, positions as usize, wide(&title).as_ptr());
+    }
     for (id, key, shortcut, checked) in [
         (9, "Active window hint", "Ctrl+Alt+H", manager.hint_enabled),
         (4, "Float focused window", "Ctrl+Alt+F", false),
@@ -266,10 +317,19 @@ unsafe fn show_menu(manager: &mut Manager) {
     PostMessageW(manager.hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
     if selected > 0 {
-        if matches!(selected, 1 | 4 | 6 | 7 | 8 | 40 | 41) && !original.is_null() {
-            SetForegroundWindow(original);
+        if matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=45) {
+            if let Some(id) = manager.command_target {
+                SetForegroundWindow(id as HWND);
+            }
         }
-        command(manager, selected);
+        if (42..=45).contains(&selected) {
+            if let Some(display) = layout_display {
+                manager.set_page_layout(&display, PAGE_LAYOUTS[(selected - 42) as usize].0);
+                manager.save_settings();
+            }
+        } else {
+            command(manager, selected);
+        }
     }
     manager.command_target = None;
 }

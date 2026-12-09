@@ -2,7 +2,7 @@ use super::{desktop::*, hotkeys, indicator::Indicator};
 use cosmitile::{
     core::{neighbor, neighbor_from, Axis, MonitorState, Rect, Size, Transfers},
     i18n::Language,
-    pages::Pages,
+    pages::{PageLayout, Pages},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -97,6 +97,7 @@ pub struct Manager {
     pub monitors: Vec<Monitor>,
     pub policy: MonitorState,
     pub layouts: BTreeMap<String, Pages>,
+    page_preferences: BTreeMap<String, PageLayout>,
     // Only windows minimized by CosmicTile may be brought back automatically.
     page_windows: BTreeMap<isize, PageWindow>,
     page_focus: Option<PageFocus>,
@@ -143,6 +144,7 @@ impl Manager {
             monitors: monitors(),
             policy: MonitorState::default(),
             layouts: BTreeMap::new(),
+            page_preferences: BTreeMap::new(),
             page_windows: BTreeMap::new(),
             page_focus: None,
             windows: BTreeMap::new(),
@@ -206,6 +208,9 @@ impl Manager {
                             super::reminders::ReminderUi::minutes(value, 30)
                     }
                     "language" => self.language = Language::from_code(value),
+                    "page_layouts" => {
+                        self.page_preferences = serde_json::from_str(value).unwrap_or_default()
+                    }
                     "gap" => self.gap = value.parse::<i32>().unwrap_or(10).clamp(0, 40),
                     "hint" => self.hint_enabled = value != "false",
                     "color" => {
@@ -238,8 +243,9 @@ impl Manager {
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         let session = serde_json::to_string(&self.reminders.state)?;
+        let page_layouts = serde_json::to_string(&self.page_preferences)?;
         let settings = format!(
-            "language={}\ngap={}\nhint={}\ncolor={}\nkeep_awake={}\nauto_updates={}\nauto_install_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\nreminder_state_v1={session}\n",
+            "language={}\ngap={}\nhint={}\ncolor={}\nkeep_awake={}\nauto_updates={}\nauto_install_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\nreminder_state_v1={session}\npage_layouts={page_layouts}\n",
             self.language.code(), self.gap, self.hint_enabled, self.hint.color, self.keep_awake.preferred(),
             self.auto_updates, self.auto_install_updates, self.last_update_check, self.declined_update,
             self.reminders.timer_enabled, self.reminders.water_enabled,
@@ -259,6 +265,29 @@ impl Manager {
                 Some(hwnd as isize)
             }
         })
+    }
+    pub unsafe fn tray_target(&self, foreground: HWND) -> Option<isize> {
+        // The notification area can take foreground before its callback arrives.
+        let mut class = [0u16; 128];
+        let len = GetClassNameW(foreground, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        if foreground.is_null()
+            || foreground == self.hwnd
+            || foreground == GetShellWindow()
+            || matches!(
+                String::from_utf16_lossy(&class[..len]).as_str(),
+                "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "NotifyIconOverflowWindow"
+                    | "TopLevelWindowForOverflowXamlIsland"
+            )
+        {
+            return self.previous_focus.filter(|id| {
+                self.windows.get(id).is_some_and(|window| {
+                    pid(*id as HWND) == window.pid && IsIconic(*id as HWND) == 0
+                })
+            });
+        }
+        Some(foreground as isize)
     }
     pub unsafe fn focused_monitor(&self) -> Option<String> {
         if let Some(rect) = self.focused_id().and_then(|id| visible_frame(id as HWND)) {
@@ -438,7 +467,11 @@ impl Manager {
                 self.originals.insert(window.id, original);
             }
             let minimums = self.monitor_minimums(&key);
-            let pages = self.layouts.entry(key.clone()).or_default();
+            let layout = self.page_layout(&key);
+            let pages = self
+                .layouts
+                .entry(key.clone())
+                .or_insert_with(|| Pages::new(layout));
             let preferred = current_focus
                 .filter(|id| pages.current().is_some_and(|tree| tree.contains(*id)))
                 .or(self.previous_focus);
@@ -551,8 +584,12 @@ impl Manager {
                             | PageWindow::AwaitingActivation(_)
                             | PageWindow::Returning(_),
                         ) if !iconic => {
-                            self.page_windows.remove(&id);
-                            returned = true;
+                            // A restore can finish between EnumWindows and this
+                            // check. apply() can only position discovered windows.
+                            if self.windows.contains_key(&id) {
+                                self.page_windows.remove(&id);
+                                returned = true;
+                            }
                         }
                         Some(PageWindow::Returning(sent)) if now - sent < POSITION_TIMEOUT => (),
                         Some(_) => {
@@ -655,6 +692,35 @@ impl Manager {
             focus(id);
         }
         self.apply();
+    }
+
+    pub fn page_layout(&self, key: &str) -> PageLayout {
+        self.page_preferences.get(key).copied().unwrap_or_default()
+    }
+
+    pub unsafe fn set_page_layout(&mut self, key: &str, layout: PageLayout) {
+        if self.page_layout(key) == layout {
+            return;
+        }
+        let Some(work) = self.monitors.iter().find(|m| m.id == key).map(|m| m.work) else {
+            return;
+        };
+        if layout == PageLayout::Automatic {
+            self.page_preferences.remove(key);
+        } else {
+            self.page_preferences.insert(key.to_owned(), layout);
+        }
+        let target = self.focused_id();
+        let owner = target.map(|id| GetAncestor(id as HWND, GA_ROOTOWNER) as isize);
+        let minimums = self.monitor_minimums(key);
+        if let Some(pages) = self.layouts.get_mut(key) {
+            pages.set_layout(layout, owner, work, self.gap, &minimums);
+            if let Some(id) = target.filter(|_| owner.is_some_and(|id| pages.contains(id))) {
+                self.remember_page_focus(key.to_owned(), id);
+            }
+            self.sync_page_windows(None);
+            self.apply();
+        }
     }
 
     unsafe fn queue_position(&mut self, id: isize, frame: Rect, kind: PositionKind) -> bool {
@@ -990,19 +1056,22 @@ impl Manager {
             }
         }
     }
-    pub unsafe fn swap_direction(&mut self, dx: i32, dy: i32) {
-        let Some((id, key)) = self.current() else {
-            return;
-        };
-        let Some(tree) = self.layouts.get_mut(&key).and_then(Pages::current_mut) else {
-            return;
-        };
+    pub unsafe fn swap_pair(&self, dx: i32, dy: i32) -> Option<(String, isize, isize)> {
+        let (id, key) = self.current()?;
+        let tree = self.layouts.get(&key)?.current()?;
         let frames = tree
             .ids()
             .into_iter()
             .filter_map(|id| self.windows.get(&id).map(|window| (id, window.frame)))
             .collect();
-        if let Some(other) = neighbor(&frames, id, dx, dy) {
+        let other = neighbor(&frames, id, dx, dy)?;
+        Some((key, id, other))
+    }
+    pub unsafe fn swap_direction(&mut self, dx: i32, dy: i32) {
+        let Some((key, id, other)) = self.swap_pair(dx, dy) else {
+            return;
+        };
+        if let Some(tree) = self.layouts.get_mut(&key).and_then(Pages::current_mut) {
             *tree = tree.swapped(id, other);
             self.apply();
         }

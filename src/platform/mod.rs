@@ -536,6 +536,7 @@ unsafe fn install_update(manager: &mut Manager, automatic: bool) {
 
 unsafe fn poll_updates(manager: &mut Manager) {
     use cosmitile::updates::{Event, UpdateAction};
+    update_prompt::apply_reply(manager);
     while let Some(event) = manager.updater.poll() {
         match event {
             Event::Checked {
@@ -550,10 +551,8 @@ unsafe fn poll_updates(manager: &mut Manager) {
                     UpdateAction::Install => install_update(manager, true),
                     UpdateAction::Ask => {
                         manager.set_resize(false);
-                        if !update_prompt::show(manager.hwnd, manager.language, &release.version.to_string(), &release.notes) {
-                            manager.updater.consent(None, false);
-                            update_message(manager, "Could not open the update prompt.", MB_ICONERROR);
-                        }
+                        update_prompt::show(manager.hwnd, manager.language, &release.version.to_string(), &release.notes);
+                        update_prompt::apply_reply(manager);
                     }
                 }
             }

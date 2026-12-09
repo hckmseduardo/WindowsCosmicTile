@@ -1,12 +1,15 @@
 //! A modeless offer keeps tiling and reminders running while the user decides.
-use super::{wide, with_state};
+use super::{wide, with_state, Manager};
 use cosmitile::i18n::Language;
 use std::{cell::Cell, ptr::null};
 use windows_sys::Win32::{
     Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
 };
 
-thread_local! { static WINDOW: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) }; }
+thread_local! {
+    static WINDOW: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
+    static REPLY: Cell<Option<i32>> = const { Cell::new(None) };
+}
 
 struct Offer<'a> {
     language: Language,
@@ -29,7 +32,7 @@ pub unsafe fn translate(message: &MSG) -> bool {
     WINDOW.with(|window| !window.get().is_null() && IsDialogMessageW(window.get(), message) != 0)
 }
 
-pub unsafe fn show(owner: HWND, language: Language, version: &str, notes: &str) -> bool {
+pub unsafe fn show(owner: HWND, language: Language, version: &str, notes: &str) {
     let offer = Offer {
         language,
         version,
@@ -44,12 +47,42 @@ pub unsafe fn show(owner: HWND, language: Language, version: &str, notes: &str) 
         &offer as *const Offer as LPARAM,
     );
     if hwnd.is_null() {
-        return false;
+        // Some cross-built executables do not embed Windows resources.
+        let actions = language
+            .text("Yes: update and restart. No: skip this version. Cancel: remind me later.");
+        let summary = cosmitile::updates::note_summary(notes);
+        let response = MessageBoxW(
+            owner,
+            wide(&format!("CosmicTile v{version}\n\n{summary}\n\n{actions}")).as_ptr(),
+            wide(language.text("Update available")).as_ptr(),
+            MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONINFORMATION,
+        );
+        REPLY.set(Some(response));
+        return;
     }
     WINDOW.with(|window| window.set(hwnd));
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
-    true
+}
+
+// A response delivered during a nested message loop is handled on the next UI tick.
+pub unsafe fn apply_reply(manager: &mut Manager) {
+    let Some(id) = REPLY.take() else { return };
+    if id == IDYES {
+        super::install_update(manager, false);
+        return;
+    }
+    if id == IDNO {
+        if let Some(release) = manager
+            .updater
+            .pending_release()
+            .filter(|r| !r.suppressed_by(&manager.declined_update))
+        {
+            manager.declined_update = release.version.to_string();
+            manager.save_settings();
+        }
+    }
+    manager.updater.consent(None, false);
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
@@ -91,20 +124,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             if !matches!(id, IDYES | IDNO | IDCANCEL) {
                 return 0;
             }
+            REPLY.set(Some(id));
             DestroyWindow(hwnd);
-            with_state(|manager| {
-                if id == IDYES {
-                    super::install_update(manager, false);
-                } else {
-                    if id == IDNO {
-                        if let Some(version) = manager.updater.pending_version() {
-                            manager.declined_update = version.to_string();
-                            manager.save_settings();
-                        }
-                    }
-                    manager.updater.consent(None, false);
-                }
-            });
+            with_state(|manager| apply_reply(manager));
             1
         }
         WM_NCDESTROY => {
@@ -122,13 +144,13 @@ mod tests {
     #[test]
     fn native_offer_labels_all_three_choices_and_defaults_to_later() {
         unsafe {
-            assert!(show(
-                std::ptr::null_mut(),
-                Language::Portuguese,
-                "1.2.3",
-                "Notas"
-            ));
+            use windows_sys::Win32::System::LibraryLoader::FindResourceW;
+            assert!(
+                !FindResourceW(GetModuleHandleW(null()), 400 as *const u16, RT_DIALOG).is_null()
+            );
+            show(std::ptr::null_mut(), Language::Portuguese, "1.2.3", "Notas");
             let hwnd = WINDOW.with(Cell::get);
+            assert!(!hwnd.is_null());
             for (id, expected) in [
                 (IDYES, "Atualizar e reiniciar"),
                 (IDNO, "Ignorar esta versão"),
@@ -144,6 +166,7 @@ mod tests {
             );
             SendMessageW(hwnd, WM_CLOSE, 0, 0);
             assert!(WINDOW.with(Cell::get).is_null());
+            assert_eq!(REPLY.take(), Some(IDCANCEL));
         }
     }
 }

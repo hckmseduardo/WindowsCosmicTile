@@ -355,8 +355,8 @@ impl Default for Updater {
     }
 }
 impl Updater {
-    pub fn pending_version(&self) -> Option<&Version> {
-        self.pending.as_ref().map(|release| &release.version)
+    pub fn pending_release(&self) -> Option<&Release> {
+        self.pending.as_ref()
     }
 
     pub fn check(&mut self, manual: bool) -> bool {

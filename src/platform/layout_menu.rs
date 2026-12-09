@@ -83,8 +83,8 @@ unsafe fn add_submenu(parent: HMENU, child: HMENU, title: &str, checked: bool) {
 
 unsafe fn thumbnail(layout: PageLayout) -> Option<HBITMAP> {
     let tree = layout.preview()?;
-    let height = GetSystemMetrics(SM_CYMENUCHECK).max(14);
-    let width = height * 3 / 2;
+    let height = GetSystemMetrics(SM_CYMENUCHECK).max(18);
+    let width = height * 5 / 3;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -103,11 +103,13 @@ unsafe fn thumbnail(layout: PageLayout) -> Option<HBITMAP> {
         return None;
     }
     let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (width * height) as usize);
-    pixels.fill(0);
-    let rgb = GetSysColor(COLOR_MENUTEXT);
-    let ink = 0xff000000 | (rgb & 0xff) << 16 | (rgb & 0xff00) | (rgb >> 16 & 0xff);
+    // Classic popup menus can blit the bitmap without alpha blending.
+    // Give the separators their own opaque system color on both render paths.
+    let opaque = |rgb: u32| 0xff000000 | (rgb & 0xff) << 16 | (rgb & 0xff00) | (rgb >> 16 & 0xff);
+    pixels.fill(opaque(GetSysColor(COLOR_MENU)));
+    let ink = opaque(GetSysColor(COLOR_MENUTEXT));
     for frame in tree
-        .frames(Rect::new(0, 0, width, height).inset(1), 1)
+        .frames(Rect::new(1, 2, width - 4, height - 4), 1)
         .values()
     {
         for y in frame.y..frame.bottom() {

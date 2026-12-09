@@ -23,6 +23,10 @@ impl Language {
     }
     pub fn text(self, key: &'static str) -> &'static str {
         match (self, key) {
+            (Self::Portuguese, "Next layout") => "Próxima disposição",
+            (Self::Portuguese, "Previous layout") => "Disposição anterior",
+            (Self::French, "Next layout") => "Disposition suivante",
+            (Self::French, "Previous layout") => "Disposition précédente",
             (Self::Portuguese, "2 windows") => "2 janelas",
             (Self::French, "2 windows") => "2 fenêtres",
             (Self::Portuguese, "3 windows") => "3 janelas",

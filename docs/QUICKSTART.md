@@ -8,6 +8,8 @@
 6. Choose Language → English / Français / Português from the tray menu. English is the default.
 7. Quit through the tray menu to restore managed windows.
 
+Each enabled display shows up to four tiled windows per page. Pick a window with Alt + Tab to show its page, or turn pages with Ctrl + Alt + Page Down / Page Up.
+
 Use Ctrl + Alt + an arrow key to focus windows in that direction across displays, including displays with tiling turned off.
 
 Save/Open dialogs, owned modal windows, tool windows, fixed-size windows and minimized/cloaked windows are excluded. Standard application windows remain tiled. App-specific minimum sizes can still prevent a requested layout.

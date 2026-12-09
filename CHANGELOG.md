@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Group tiled windows into pages of up to four on each enabled display. Selecting a window brings its page forward. Use Ctrl + Alt + Page Up or Page Down to turn pages.
+
 ## 0.2.12
 
 - Optionally install verified updates in place and restart CosmicTile automatically. The tray keeps your choice across launches.

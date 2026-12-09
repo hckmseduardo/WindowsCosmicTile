@@ -84,6 +84,15 @@ The tray menu lists each connected display by its Windows device ID. Its checkma
 - Sending a window to an inactive monitor leaves it floating there.
 - Newly attached displays start disabled. Existing enabled displays remain enabled when another is removed.
 
+### Window pages
+
+Each enabled display shows its first four tiled windows and groups the rest into pages of up to four. The foreground windows come first when you enable tiling. Each page keeps its own splits, sizes and window order.
+
+- Select a window with **Alt + Tab** or the taskbar to show its page. Windows on other pages stay minimized and keep running.
+- Press **Ctrl + Alt + Page Down** for the next page or **Ctrl + Alt + Page Up** for the previous one. The shortcuts wrap in both directions. The tray also shows each display’s page number and has both commands.
+- **Ctrl + Alt + arrow** continues to focus the nearest window in that direction. From a tiled window with no directional neighbor, it continues to the next or previous page.
+- Floating windows and dialogs are outside the four-tile limit. Disabling tiling or quitting normally brings back windows parked by CosmicTile. Windows you minimized yourself stay minimized.
+
 ### Resize with the keyboard
 
 1. Focus a tiled window.
@@ -152,6 +161,7 @@ If you use v0.2.2 or earlier, install the current preview manually to get in-app
 | `Ctrl + Alt + Shift + T` | Toggle all displays |
 | `Ctrl + Alt + F / G` | Toggle focused window floating |
 | `Ctrl + Alt + arrows` | Focus a window in that direction, including across displays with tiling off |
+| `Ctrl + Alt + Page Up / Page Down` | Previous / next page on the focused display |
 | `Ctrl + Alt + Shift + arrows` | Swap with a tiled window in that direction on the same display |
 | `Ctrl + Alt + R` | Enter/exit resize mode |
 | `Left / Right` in resize mode | Reduce/increase width |

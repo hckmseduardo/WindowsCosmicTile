@@ -37,6 +37,7 @@ pub struct Window {
 #[derive(Clone)]
 pub struct Original {
     pub placement: WINDOWPLACEMENT,
+    raw_frame: Rect,
     pub pid: u32,
     pub monitor: String,
 }
@@ -154,7 +155,7 @@ pub unsafe fn windows() -> Vec<Window> {
     }
     let mut result: Vec<Window> = Vec::new();
     EnumWindows(Some(callback), &mut result as *mut _ as LPARAM);
-    result.sort_by_key(|window| (window.frame.x, window.frame.y, window.id));
+    // Keep foreground Z order when assigning the initial pages.
     result
 }
 pub fn monitor_for(monitors: &[Monitor], rect: Rect) -> Option<String> {
@@ -171,6 +172,7 @@ pub unsafe fn snapshot(window: &Window, monitor: String) -> Option<Original> {
     }
     Some(Original {
         placement,
+        raw_frame: raw_frame(window.id as HWND)?,
         pid: window.pid,
         monitor,
     })
@@ -262,7 +264,7 @@ pub unsafe fn monitor_id(hwnd: HWND) -> Option<String> {
         .unwrap_or(info.szDevice.len());
     Some(String::from_utf16_lossy(&info.szDevice[..end]))
 }
-pub unsafe fn restore(id: isize, original: &Original, monitors: &[Monitor]) {
+pub unsafe fn restore(id: isize, original: &Original, monitors: &[Monitor], parked: bool) {
     let hwnd = id as HWND;
     if IsWindow(hwnd) == 0 || pid(hwnd) != original.pid {
         return;
@@ -273,8 +275,28 @@ pub unsafe fn restore(id: isize, original: &Original, monitors: &[Monitor]) {
     {
         // WINDOWPLACEMENT retains workspace coordinates, minimized state, and
         // restore-to-maximized behavior. Windows adjusts obsolete work areas.
-        let placement = restore_placement(original.placement, IsIconic(hwnd) != 0);
-        SetWindowPlacement(hwnd, &placement);
+        let placement = restore_placement(original.placement, !parked && IsIconic(hwnd) != 0);
+        if SetWindowPlacement(hwnd, &placement) == 0 && (parked || IsIconic(hwnd) == 0) {
+            // A foreign window may reject WINDOWPLACEMENT. Still release our
+            // minimize request and use the saved screen-space frame if possible.
+            if original.placement.showCmd == SW_SHOWMAXIMIZED as u32 {
+                ShowWindowAsync(hwnd, SW_SHOWMAXIMIZED);
+            } else {
+                if parked || IsZoomed(hwnd) != 0 {
+                    ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+                }
+                let rect = original.raw_frame;
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        }
     }
 }
 pub unsafe fn focus(id: isize) {

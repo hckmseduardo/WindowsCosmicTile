@@ -86,12 +86,14 @@ The tray menu lists each connected display by its Windows device ID. Its checkma
 
 ### Window pages
 
-Each enabled display shows its first four tiled windows and groups the rest into pages of up to four. The foreground windows come first when you enable tiling. Each page keeps its own splits, sizes and window order.
+Open **Window positions** in the tray menu for the focused display. Choose **2 windows side by side**, **3 windows: one left, two right**, or **4 windows in a 2 × 2 grid**. Extra windows move to other pages, and the focused tile stays visible when you change layouts. CosmicTile remembers the choice for each display. **Automatic (up to 4 windows)** is the default and chooses splits based on the available space.
+
+To exchange two tiles on the visible page, focus one and choose a swap direction in **Window positions**, or press **Ctrl + Alt + Shift + an arrow key**. Each page keeps its arrangement as you navigate.
 
 - Select a window with **Alt + Tab** or the taskbar to show its page. Windows on other pages stay minimized and keep running.
 - Press **Ctrl + Alt + Page Down** for the next page or **Ctrl + Alt + Page Up** for the previous one. The shortcuts wrap in both directions. The tray also shows each display’s page number and has both commands.
 - **Ctrl + Alt + arrow** continues to focus the nearest window in that direction. From a tiled window with no directional neighbor, it continues to the next or previous page.
-- Floating windows and dialogs are outside the four-tile limit. Disabling tiling or quitting normally brings back windows parked by CosmicTile. Windows you minimized yourself stay minimized.
+- Floating windows and dialogs are outside the page limit. Disabling tiling or quitting normally brings back windows parked by CosmicTile. Windows you minimized yourself stay minimized.
 
 ### Resize with the keyboard
 

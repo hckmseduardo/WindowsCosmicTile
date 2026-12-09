@@ -1,11 +1,13 @@
 #[cfg(windows)]
 fn main() {
     println!("cargo:rerun-if-changed=assets/brand/CosmicTile.ico");
+    println!("cargo:rerun-if-changed=src/platform/update_prompt.rc");
     winresource::WindowsResource::new()
         .set_icon("assets/brand/CosmicTile.ico")
         .set("ProductName", "CosmicTile")
         .set("FileDescription", "CosmicTile window manager")
         .set("OriginalFilename", "WindowsCosmicTile.exe")
+        .append_rc_content(include_str!("src/platform/update_prompt.rc"))
         .compile()
         .expect("Failed to embed the shared CosmicTile application icon");
 }

@@ -10,6 +10,12 @@ pub struct Release {
     digest: String,
     machine: u16,
 }
+impl Release {
+    pub fn suppressed_by(&self, skipped: &str) -> bool {
+        Version::parse(skipped).is_ok_and(|version| !self.version.cmp_precedence(&version).is_gt())
+    }
+}
+
 pub fn select(data: &Value, current: &str, arch: &str) -> Option<Release> {
     let machine = match arch {
         "x64" => 0x8664,
@@ -148,7 +154,7 @@ pub fn now() -> u64 {
         .as_secs()
 }
 pub fn due(auto: bool, last: u64, time: u64) -> bool {
-    auto && (last == 0 || time.saturating_sub(last) >= 86400)
+    auto && (last == 0 || time < last || time - last >= 86400)
 }
 fn client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
@@ -349,6 +355,10 @@ impl Default for Updater {
     }
 }
 impl Updater {
+    pub fn pending_version(&self) -> Option<&Version> {
+        self.pending.as_ref().map(|release| &release.version)
+    }
+
     pub fn check(&mut self, manual: bool) -> bool {
         if self.phase != Phase::Idle {
             return false;
@@ -478,6 +488,30 @@ mod integrity_tests {
         assert!(updater.poll().is_none());
     }
     #[test]
+    fn skipped_release_stays_quiet_until_a_newer_compatible_version() {
+        let saved = "0.3.0";
+        let mut release = candidate();
+        for (tag, expected) in [
+            ("0.2.9", UpdateAction::Skip),
+            ("0.3.0", UpdateAction::Skip),
+            ("0.3.0+rebuilt", UpdateAction::Skip),
+            ("0.3.1-beta.1", UpdateAction::Ask),
+        ] {
+            release.version = Version::parse(tag).unwrap();
+            let skipped = release.suppressed_by(saved);
+            assert_eq!(
+                UpdateAction::for_release(false, true, false, skipped),
+                expected
+            );
+            assert_eq!(
+                UpdateAction::for_release(true, true, false, skipped),
+                UpdateAction::Ask
+            );
+        }
+        assert!(!release.suppressed_by(""));
+    }
+
+    #[test]
     fn only_an_opted_in_scheduled_check_authorizes_an_unattended_update() {
         for checks in [false, true] {
             for install in [false, true] {
@@ -504,7 +538,10 @@ mod integrity_tests {
     fn daily_check_honors_disabled_and_clock_rollback() {
         assert!(due(true, 0, 1));
         assert!(!due(false, 0, 100000));
-        assert!(!due(true, 100000, 1));
+        assert!(
+            due(true, 100000, 1),
+            "recover a persisted check from a future clock"
+        );
         assert!(!due(true, 1, 86400));
         assert!(due(true, 1, 86401));
     }

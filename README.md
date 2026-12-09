@@ -153,11 +153,11 @@ Layout trees and floating-window state are session-only. An in-app update keeps 
 
 ## Updates
 
-The tray menu checks GitHub releases automatically at startup and at most once per day. Turn **Automatically check for updates** off to stop scheduled checks, or choose **Check for updates** for a manual check. Preview releases are included. English remains the default UI, with French and Portuguese options.
+The tray menu checks GitHub releases automatically at startup and at most once per day. Turn **Check for updates daily** off to stop scheduled checks, or choose **Check for updates** for a manual check. Preview releases are included. English remains the default UI, with French and Portuguese options.
 
 Enable **Automatically install updates and restart CosmicTile** in the tray menu to install future versions automatically. This preference is off by default and is saved across launches.
 
-With the default settings, a newer compatible release shows its version and release notes. Choose **Yes** to download and install it. The app verifies the size, GitHub SHA-256 digest and CPU architecture, then closes, updates the executable in the same location and reopens. Your saved preferences and shortcuts still work after the update. A declined version is skipped by automatic checks, and you can reconsider from **Check for updates**.
+With the default settings, a newer compatible release shows its version and release notes. Choose **Update and restart** to download and install it. The app verifies the size, GitHub SHA-256 digest and CPU architecture, then closes, updates the executable in the same location and reopens. Your saved preferences and shortcuts still work after the update. **Remind me later** defers the offer until the next daily check. **Skip this version** silences automatic offers until a newer compatible release is available, even after a restart. Use **Check for updates** to reconsider.
 
 If you use v0.2.2 or earlier, install the current preview manually to get in-app installation for future updates. Run CosmicTile as a regular user from a folder you can write to. See [update behavior and integrity](docs/UPDATES.md).
 

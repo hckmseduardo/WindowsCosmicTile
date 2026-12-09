@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The daily update prompt offers separate actions to update, skip the version, or be reminded at the next daily check.
+
 - Browse layouts by window count with native tray thumbnails. Choose from six two-window layouts, six three-window layouts and 25 four-window layouts per display.
 
 ## 0.2.14

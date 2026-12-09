@@ -7,9 +7,10 @@ fn main() {
         .set("ProductName", "CosmicTile")
         .set("FileDescription", "CosmicTile window manager")
         .set("OriginalFilename", "WindowsCosmicTile.exe")
+        .add_toolkit_include(true)
         .append_rc_content(include_str!("src/platform/update_prompt.rc"))
         .compile()
-        .expect("Failed to embed the shared CosmicTile application icon");
+        .expect("Failed to compile CosmicTile resources");
 }
 
 // Cross-target cargo check on non-Windows hosts validates code only. The native

@@ -5,10 +5,12 @@ mod hotkeys;
 mod indicator;
 pub(crate) mod installer;
 mod keep_awake;
+mod layout_menu;
 mod manager;
 mod reminders;
+mod update_prompt;
 
-use cosmitile::{core::Axis, i18n::Language, pages::PageLayout};
+use cosmitile::{core::Axis, i18n::Language};
 use desktop::{wide, APP_ICON_RESOURCE};
 use manager::Manager;
 use std::{
@@ -25,12 +27,6 @@ use windows_sys::Win32::{
 const TRAY: u32 = WM_APP + 1;
 const REFRESH: u32 = WM_APP + 2;
 const REMINDER_COMMAND: u32 = WM_APP + 3;
-const PAGE_LAYOUTS: [(PageLayout, &str); 4] = [
-    (PageLayout::Automatic, "Automatic (up to 4 windows)"),
-    (PageLayout::TwoColumns, "2 windows side by side"),
-    (PageLayout::MainAndStack, "3 windows: one left, two right"),
-    (PageLayout::Grid, "4 windows in a 2 × 2 grid"),
-];
 thread_local! {
     static STATE: RefCell<Option<Manager>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -123,6 +119,7 @@ unsafe fn show_menu(manager: &mut Manager) {
         false,
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    let mut layout_menu = layout_menu::LayoutMenu::default();
     let layout_display = manager.focused_monitor();
     if let Some((index, display)) = manager
         .monitors
@@ -131,14 +128,7 @@ unsafe fn show_menu(manager: &mut Manager) {
         .find(|(_, m)| Some(&m.id) == layout_display.as_ref())
     {
         let positions = CreatePopupMenu();
-        for (index, (layout, key)) in PAGE_LAYOUTS.iter().enumerate() {
-            append(
-                positions,
-                42 + index,
-                language.text(key),
-                manager.page_layout(&display.id) == *layout,
-            );
-        }
+        layout_menu.populate(positions, manager.page_layout(&display.id), language);
         AppendMenuW(positions, MF_SEPARATOR, 0, null());
         for (index, (label, key)) in [
             ("Swap left", "Left"),
@@ -264,7 +254,7 @@ unsafe fn show_menu(manager: &mut Manager) {
     append(
         menu,
         14,
-        language.text("Automatically check for updates"),
+        language.text("Check for updates daily"),
         manager.auto_updates,
     );
     append(
@@ -317,14 +307,15 @@ unsafe fn show_menu(manager: &mut Manager) {
     PostMessageW(manager.hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
     if selected > 0 {
-        if matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=45) {
+        let layout = layout_menu.choice(selected);
+        if layout.is_some() || matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=41) {
             if let Some(id) = manager.command_target {
                 SetForegroundWindow(id as HWND);
             }
         }
-        if (42..=45).contains(&selected) {
+        if let Some(layout) = layout {
             if let Some(display) = layout_display {
-                manager.set_page_layout(&display, PAGE_LAYOUTS[(selected - 42) as usize].0);
+                manager.set_page_layout(&display, layout);
                 manager.save_settings();
             }
         } else {
@@ -404,11 +395,15 @@ unsafe fn command(manager: &mut Manager, id: i32) {
             }
         }
         13 => {
-            start_update_check(manager, true);
+            if !update_prompt::focus() {
+                start_update_check(manager, true);
+            }
         }
         14 => {
             manager.auto_updates = !manager.auto_updates;
-            if !manager.auto_updates {
+            if manager.auto_updates {
+                check_if_due(manager);
+            } else {
                 manager.auto_install_updates = false;
             }
         }
@@ -506,57 +501,59 @@ unsafe fn update_message(manager: &mut Manager, key: &'static str, icon: u32) {
         MB_OK | icon,
     );
 }
-unsafe fn confirm_update(manager: &mut Manager, version: &str, notes: &str) -> bool {
-    let text = format!(
-        "CosmicTile v{version}\n\n{}\n\n{}",
-        cosmitile::updates::note_summary(notes),
-        manager
-            .language
-            .text("Install this update now? CosmicTile will restart when the update is ready."),
-    );
-    manager.set_resize(false);
-    MessageBoxW(
-        manager.hwnd,
-        wide(&text).as_ptr(),
-        wide(manager.language.text("Update available")).as_ptr(),
-        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-    ) == IDYES
+fn check_if_due(manager: &mut Manager) {
+    if cosmitile::updates::due(
+        manager.auto_updates,
+        manager.last_update_check,
+        cosmitile::updates::now(),
+    ) {
+        start_update_check(manager, false);
+    }
+}
+
+unsafe fn install_update(manager: &mut Manager, automatic: bool) {
+    if !installer::can_install() {
+        manager.updater.consent(None, false);
+        update_message(
+            manager,
+            "Open CosmicTile without administrator permissions to install updates.",
+            MB_ICONINFORMATION,
+        );
+        return;
+    }
+    match std::env::current_exe() {
+        Ok(executable) => manager.updater.consent(Some(executable), automatic),
+        Err(_) => {
+            manager.updater.consent(None, false);
+            update_message(
+                manager,
+                "Could not locate the installed executable.",
+                MB_ICONERROR,
+            );
+        }
+    }
 }
 
 unsafe fn poll_updates(manager: &mut Manager) {
     use cosmitile::updates::{Event, UpdateAction};
+    update_prompt::apply_reply(manager);
     while let Some(event) = manager.updater.poll() {
         match event {
             Event::Checked {
                 manual,
                 result: Ok(Some(release)),
             } => {
-                let version = release.version.to_string();
-                let action = UpdateAction::for_release(
+                match UpdateAction::for_release(
                     manual, manager.auto_updates, manager.auto_install_updates,
-                    manager.declined_update == version,
-                );
-                if action == UpdateAction::Skip {
-                    manager.updater.consent(None, false);
-                    continue;
-                }
-                let automatic = action == UpdateAction::Install;
-                let approved = automatic || confirm_update(manager, &version, &release.notes);
-                if approved && !installer::can_install() {
-                    manager.updater.consent(None, false);
-                    update_message(manager, "Open CosmicTile without administrator permissions to install updates.", MB_ICONINFORMATION);
-                } else if approved {
-                    match std::env::current_exe() {
-                        Ok(executable) => manager.updater.consent(Some(executable), automatic),
-                        Err(_) => {
-                            manager.updater.consent(None, false);
-                            update_message(manager, "Could not locate the installed executable.", MB_ICONERROR);
-                        }
+                    release.suppressed_by(&manager.declined_update),
+                ) {
+                    UpdateAction::Skip => manager.updater.consent(None, false),
+                    UpdateAction::Install => install_update(manager, true),
+                    UpdateAction::Ask => {
+                        manager.set_resize(false);
+                        update_prompt::show(manager.hwnd, manager.language, &release.version.to_string(), &release.notes);
+                        update_prompt::apply_reply(manager);
                     }
-                } else {
-                    manager.declined_update = version;
-                    manager.save_settings();
-                    manager.updater.consent(None, false);
                 }
             }
             Event::Checked { manual: true, result: Ok(None) } => update_message(manager, "No newer compatible release is available.", MB_ICONINFORMATION),
@@ -596,6 +593,10 @@ unsafe extern "system" fn event_hook(
 }
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
+        WM_TIMER if w == 2 => {
+            with_state(check_if_due);
+            0
+        }
         WM_TIMER => {
             TICKS.with(|tick| {
                 let next = tick.get().wrapping_add(1);
@@ -606,13 +607,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 with_state(|s| {
                     s.reminders.update(s.language);
                     poll_updates(s);
-                    if cosmitile::updates::due(
-                        s.auto_updates,
-                        s.last_update_check,
-                        cosmitile::updates::now(),
-                    ) {
-                        start_update_check(s, false);
-                    }
                     if next % 3 == 0 {
                         s.reconcile();
                     } else {
@@ -742,6 +736,8 @@ pub fn run(restart: Option<installer::Restart>) {
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         );
         SetTimer(hwnd, 1, 120, None);
+        SetTimer(hwnd, 2, 60_000, None);
+        with_state(check_if_due);
         if let Some(restart) = restart {
             let language = STATE.with(|state| {
                 state
@@ -753,7 +749,7 @@ pub fn run(restart: Option<installer::Restart>) {
         }
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            if cleanup::translate(&mut message) {
+            if update_prompt::translate(&message) || cleanup::translate(&mut message) {
                 continue;
             }
             let mut handled = false;
@@ -763,6 +759,7 @@ pub fn run(restart: Option<installer::Restart>) {
                 DispatchMessageW(&message);
             }
         }
+        KillTimer(hwnd, 2);
         KillTimer(hwnd, 1);
         if !hook.is_null() {
             UnhookWinEvent(hook);

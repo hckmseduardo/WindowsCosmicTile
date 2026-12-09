@@ -1,11 +1,5 @@
-# CosmicTile v0.2.14 for Windows
+# CosmicTile v0.2.15 for Windows
 
-Open **Window positions** in the tray menu for the focused display and choose a page layout.
-
-- **2 windows** places two windows side by side.
-- **3 windows** gives one window the full left column and stacks two on the right.
-- **4 windows** arranges windows in a two-by-two grid.
-
-The focused window stays visible when you switch layouts. Extra windows remain on other pages. Use **Ctrl + Alt + Page Down** or **Ctrl + Alt + Page Up** to move between them. Each display remembers its layout choice, and **Automatic** remains the default.
-
-To exchange positions, focus a tile and select a swap direction under **Window positions**, or press **Ctrl + Alt + Shift + an arrow key**.
+- Open **Window positions** in the tray, choose two, three or four windows and pick a thumbnail. Each display remembers its own layout. The 37 presets include rows, columns, mirrored main panes and staggered grids.
+- CosmicTile checks for updates daily while running. Choose **Update and restart**, **Remind me later** or **Skip this version**. Skipping a version persists after restarting. The next newer compatible version can still be offered.
+- Use **Check for updates** to reconsider a skipped version. If you have enabled automatic installation, compatible updates can still install without a prompt.

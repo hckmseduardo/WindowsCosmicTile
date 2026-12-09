@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15
+
+- The daily update prompt offers separate actions to update, skip the version, or be reminded at the next daily check.
+
+- Browse layouts by window count with native tray thumbnails. Choose from six two-window layouts, six three-window layouts and 25 four-window layouts per display.
+
 ## 0.2.14
 
 - Choose a two-, three-, or four-window page layout for each display from **Window positions**. The menu also lets you swap the focused tile with a neighbor.

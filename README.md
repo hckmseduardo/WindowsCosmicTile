@@ -11,18 +11,18 @@ Independent monitors · Visible focus · Keyboard resizing · No web runtime
 
 [![Windows builds](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml/badge.svg)](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml)
 
-[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.14) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
+[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.15) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
 
 </div>
 
-> **v0.2.14 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
+> **v0.2.15 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
 
 ## Choose your download
 
 | Your computer | Native package |
 | --- | --- |
-| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.14/WindowsCosmicTile-v0.2.14-windows-x64.zip) |
-| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.14/WindowsCosmicTile-v0.2.14-windows-arm64.zip) |
+| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.15/WindowsCosmicTile-v0.2.15-windows-x64.zip) |
+| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.15/WindowsCosmicTile-v0.2.15-windows-arm64.zip) |
 
 The ARM64 file is built for `aarch64-pc-windows-msvc`; it is not a renamed x64 executable. Both are 64-bit builds. The app targets current Windows 10/11 desktop systems; Windows 11 is recommended, particularly on ARM. Windows 10 application compatibility has not been interactively validated.
 
@@ -66,7 +66,7 @@ The executable is **not Authenticode signed**. SmartScreen can warn about an unk
 Every release ZIP has a matching `.sha256` file:
 
 ```powershell
-Get-FileHash .\WindowsCosmicTile-v0.2.14-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\WindowsCosmicTile-v0.2.15-windows-x64.zip -Algorithm SHA256
 ```
 
 Compare the hash with the text in the corresponding checksum file.
@@ -86,7 +86,13 @@ The tray menu lists each connected display by its Windows device ID. Its checkma
 
 ### Window pages
 
-Open **Window positions** in the tray menu for the focused display. Choose **2 windows side by side**, **3 windows: one left, two right**, or **4 windows in a 2 × 2 grid**. Extra windows move to other pages, and the focused tile stays visible when you change layouts. CosmicTile remembers the choice for each display. **Automatic (up to 4 windows)** is the default and chooses splits based on the available space.
+Open **Window positions** in the tray menu for the focused display. Choose a window count, then pick a layout by its thumbnail. The menu marks the current choice.
+
+- **2 windows** — equal rows or columns, or give either window two thirds of the width or height.
+- **3 windows** — equal rows, equal columns, or a main pane on any side with two windows sharing the other side.
+- **4 windows** — rows, columns, a 2 × 2 grid, a main pane with three smaller tiles, a divided row or column, a subdivided corner, or a staggered grid. The submenus include mirrored and rotated arrangements.
+
+Extra windows move to other pages. The focused tile stays visible when you change layouts and the last page uses all the available space even when partly filled. CosmicTile remembers the preset for each display. **Automatic (up to 4 windows)** is the default. Use resize mode to adjust the proportions on the current page.
 
 To exchange two tiles on the visible page, focus one and choose a swap direction in **Window positions**, or press **Ctrl + Alt + Shift + an arrow key**. Each page keeps its arrangement as you navigate.
 
@@ -147,11 +153,11 @@ Layout trees and floating-window state are session-only. An in-app update keeps 
 
 ## Updates
 
-The tray menu checks GitHub releases automatically at startup and at most once per day. Turn **Automatically check for updates** off to stop scheduled checks, or choose **Check for updates** for a manual check. Preview releases are included. English remains the default UI, with French and Portuguese options.
+The tray menu checks GitHub releases automatically at startup and at most once per day. Turn **Check for updates daily** off to stop scheduled checks, or choose **Check for updates** for a manual check. Preview releases are included. English remains the default UI, with French and Portuguese options.
 
 Enable **Automatically install updates and restart CosmicTile** in the tray menu to install future versions automatically. This preference is off by default and is saved across launches.
 
-With the default settings, a newer compatible release shows its version and release notes. Choose **Yes** to download and install it. The app verifies the size, GitHub SHA-256 digest and CPU architecture, then closes, updates the executable in the same location and reopens. Your saved preferences and shortcuts still work after the update. A declined version is skipped by automatic checks, and you can reconsider from **Check for updates**.
+With the default settings, a newer compatible release shows its version and release notes. Choose **Update and restart** to download and install it. The app verifies the size, GitHub SHA-256 digest and CPU architecture, then closes, updates the executable in the same location and reopens. Your saved preferences and shortcuts still work after the update. **Remind me later** defers the offer until the next daily check. **Skip this version** silences automatic offers until a newer compatible release is available, even after a restart. Use **Check for updates** to reconsider.
 
 If you use v0.2.2 or earlier, install the current preview manually to get in-app installation for future updates. Run CosmicTile as a regular user from a folder you can write to. See [update behavior and integrity](docs/UPDATES.md).
 

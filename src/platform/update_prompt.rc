@@ -1,0 +1,15 @@
+#include <windows.h>
+
+// IDs shared with update_prompt.rs. IDCANCEL also handles Escape.
+400 DIALOGEX 0, 0, 306, 179
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "CosmicTile"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT         "", 10, 9, 9, 288, 24, SS_NOPREFIX
+    EDITTEXT      11, 9, 36, 288, 86, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    LTEXT         "", 12, 9, 128, 288, 20, SS_NOPREFIX
+    PUSHBUTTON    "", IDYES, 9, 154, 102, 17
+    PUSHBUTTON    "", IDNO, 115, 154, 94, 17
+    DEFPUSHBUTTON "", IDCANCEL, 213, 154, 84, 17
+END

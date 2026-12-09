@@ -8,7 +8,7 @@
 6. Choose Language → English / Français / Português from the tray menu. English is the default.
 7. Quit through the tray menu to restore managed windows.
 
-Open **Window positions** in the tray menu to choose two windows side by side, three with a larger left pane, or four in a grid. The choice applies to the focused display and is saved. Automatic layout is the default. Use the swap commands in the same menu or **Ctrl + Alt + Shift + an arrow key** to exchange two windows on the current page. Pick a window with Alt + Tab to show its page, or turn pages with Ctrl + Alt + Page Down / Page Up.
+Open **Window positions** in the tray menu to choose **2 windows**, **3 windows** or **4 windows**, then select a layout by its thumbnail. For example, choose **4 windows → Three bands with one divided → Split middle column** for two full-height outer windows and two stacked in the center. The choice applies to the focused display and is saved. Automatic layout is the default. Use the swap commands in the same menu or **Ctrl + Alt + Shift + an arrow key** to exchange two windows on the current page. Pick a window with Alt + Tab to show its page, or turn pages with Ctrl + Alt + Page Down / Page Up.
 
 Use Ctrl + Alt + an arrow key to focus windows in that direction across displays, including displays with tiling turned off.
 

@@ -9,9 +9,9 @@ If you have v0.2.2 or earlier, quit CosmicTile and replace your current executab
 - Startup and daily checks retrieve public release metadata from `https://api.github.com/repos/hckmseduardo/WindowsCosmicTile/releases?per_page=100`. No token, account or credentials are used. This request exposes normal network information, including your IP address, to GitHub.
 - Automatic checks default to on. The tray checkbox, last-check timestamp and declined version persist in `%APPDATA%/WindowsCosmicTile/settings.conf` with other preferences. Checks are attempted no more than once per 24 hours, including after failure. The tray command can check immediately.
 - Drafts, invalid versions and incompatible assets are ignored. Stable and preview releases are eligible. The highest Semantic Version above the running version with a valid asset is selected.
-- By default, a native Yes/No dialog asks before downloading and installing a release. **No is the default.** Manual checks always ask.
+- By default, the update window offers **Update and restart**, **Skip this version**, or **Remind me later**. Enter, Escape and closing the window defer the offer when it first opens. Manual checks always ask.
 - **Automatically install updates and restart CosmicTile** grants permission for unattended installation. Enabling this tray option starts a check and enables daily checks. Turning off daily checks also disables unattended installation. After a rollback, a manual check can retry the same version.
-- Declining suppresses further automatic prompts for that version. A manual check allows retry. A newer version can prompt again.
+- Skipping saves the version across restarts. Automatic checks only offer a newer compatible version. Deferring keeps the same release eligible at the next daily check. A manual check can offer a skipped release again.
 - Automatic no-update and failure results stay quiet. Manual checks show a result. Only one check, confirmation or download may be active at a time.
 
 ## Asset and transport rules

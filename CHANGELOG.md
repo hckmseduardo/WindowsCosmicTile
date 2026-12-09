@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Browse layouts by window count with native tray thumbnails. Choose from six two-window layouts, six three-window layouts and 25 four-window layouts per display.
+
 ## 0.2.14
 
 - Choose a two-, three-, or four-window page layout for each display from **Window positions**. The menu also lets you swap the focused tile with a neighbor.

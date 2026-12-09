@@ -86,7 +86,13 @@ The tray menu lists each connected display by its Windows device ID. Its checkma
 
 ### Window pages
 
-Open **Window positions** in the tray menu for the focused display. Choose **2 windows side by side**, **3 windows: one left, two right**, or **4 windows in a 2 × 2 grid**. Extra windows move to other pages, and the focused tile stays visible when you change layouts. CosmicTile remembers the choice for each display. **Automatic (up to 4 windows)** is the default and chooses splits based on the available space.
+Open **Window positions** in the tray menu for the focused display. Choose a window count, then pick a layout by its thumbnail. The menu marks the current choice.
+
+- **2 windows** — equal rows or columns, or give either window two thirds of the width or height.
+- **3 windows** — equal rows, equal columns, or a main pane on any side with two windows sharing the other side.
+- **4 windows** — rows, columns, a 2 × 2 grid, a main pane with three smaller tiles, a divided row or column, a subdivided corner, or a staggered grid. The submenus include mirrored and rotated arrangements.
+
+Extra windows move to other pages. The focused tile stays visible when you change layouts and the last page uses all the available space even when partly filled. CosmicTile remembers the preset for each display. **Automatic (up to 4 windows)** is the default. Use resize mode to adjust the proportions on the current page.
 
 To exchange two tiles on the visible page, focus one and choose a swap direction in **Window positions**, or press **Ctrl + Alt + Shift + an arrow key**. Each page keeps its arrangement as you navigate.
 

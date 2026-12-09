@@ -113,19 +113,51 @@ impl Rect {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SplitRatio {
+    Fraction(f64),
+    FirstOfBands(u8),
+}
+
+impl SplitRatio {
+    fn fraction(self) -> f64 {
+        match self {
+            Self::Fraction(value) => value,
+            Self::FirstOfBands(count) => 1.0 / f64::from(count.max(1)),
+        }
+    }
+
+    fn first_length(self, available: i32, gap: i32) -> i32 {
+        // The current divider has already been deducted. Equal bands also
+        // share the space occupied by dividers farther along the same axis.
+        let inner_gaps = match self {
+            Self::FirstOfBands(count) => i32::from(count.saturating_sub(2)),
+            Self::Fraction(_) => 0,
+        };
+        let space = (available - gap.saturating_mul(inner_gaps)).max(0);
+        (f64::from(space) * self.fraction()).round() as i32
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Layout {
     Leaf(isize),
-    Split(Axis, f64, Box<Layout>, Box<Layout>),
+    Split(Axis, SplitRatio, Box<Layout>, Box<Layout>),
 }
 impl Layout {
     pub fn split(axis: Axis, ratio: f64, first: Self, second: Self) -> Self {
-        Self::Split(
+        Self::branch(
             axis,
-            ratio.clamp(0.15, 0.85),
-            Box::new(first),
-            Box::new(second),
+            SplitRatio::Fraction(ratio.clamp(0.15, 0.85)),
+            first,
+            second,
         )
+    }
+    pub(crate) fn first_of_bands(axis: Axis, count: u8, first: Self, rest: Self) -> Self {
+        Self::branch(axis, SplitRatio::FirstOfBands(count), first, rest)
+    }
+    fn branch(axis: Axis, ratio: SplitRatio, first: Self, second: Self) -> Self {
+        Self::Split(axis, ratio, Box::new(first), Box::new(second))
     }
     pub fn ids(&self) -> Vec<isize> {
         match self {
@@ -229,7 +261,7 @@ impl Layout {
                     } else {
                         (group, leaf)
                     };
-                    let candidate = Self::split(axis, *ratio, a, b);
+                    let candidate = Self::branch(axis, *ratio, a, b);
                     if all_fit(&candidate) {
                         return Some(candidate);
                     }
@@ -242,7 +274,7 @@ impl Layout {
         match self {
             Self::Leaf(id) => Self::Leaf(*id),
             Self::Split(_, ratio, a, b) => {
-                Self::split(axis, *ratio, a.aligned(axis), b.aligned(axis))
+                Self::branch(axis, *ratio, a.aligned(axis), b.aligned(axis))
             }
         }
     }
@@ -291,7 +323,7 @@ impl Layout {
                 };
                 let gap = gap.min(length.max(0));
                 let available = length.max(0) - gap;
-                let mut first = (f64::from(available) * ratio.clamp(0.15, 0.85)).round() as i32;
+                let mut first = ratio.first_length(available, gap);
                 let upper = available - other_minimum;
                 if lower <= upper {
                     first = first.clamp(lower, upper);
@@ -349,7 +381,7 @@ impl Layout {
                 }
             }
             Self::Split(axis, ratio, a, b) => match (a.remove(id), b.remove(id)) {
-                (Some(a), Some(b)) => Some(Self::split(axis, ratio, a, b)),
+                (Some(a), Some(b)) => Some(Self::branch(axis, ratio, a, b)),
                 (a, b) => a.or(b),
             },
         }
@@ -363,7 +395,7 @@ impl Layout {
             } else {
                 *id
             }),
-            Self::Split(axis, ratio, a, b) => Self::split(
+            Self::Split(axis, ratio, a, b) => Self::branch(
                 *axis,
                 *ratio,
                 a.swapped(first, second),
@@ -388,7 +420,7 @@ impl Layout {
             Self::Split(axis, ratio, a, b) if self.contains(id) => {
                 if a.contains(id) {
                     if a.has_axis(id, requested) {
-                        return Self::split(
+                        return Self::branch(
                             *axis,
                             *ratio,
                             a.resized(id, requested, delta),
@@ -396,11 +428,16 @@ impl Layout {
                         );
                     }
                     if *axis == requested {
-                        return Self::split(*axis, ratio + delta, *a.clone(), *b.clone());
+                        return Self::split(
+                            *axis,
+                            ratio.fraction() + delta,
+                            *a.clone(),
+                            *b.clone(),
+                        );
                     }
                 } else {
                     if b.has_axis(id, requested) {
-                        return Self::split(
+                        return Self::branch(
                             *axis,
                             *ratio,
                             *a.clone(),
@@ -408,7 +445,12 @@ impl Layout {
                         );
                     }
                     if *axis == requested {
-                        return Self::split(*axis, ratio - delta, *a.clone(), *b.clone());
+                        return Self::split(
+                            *axis,
+                            ratio.fraction() - delta,
+                            *a.clone(),
+                            *b.clone(),
+                        );
                     }
                 }
                 self.clone()
@@ -422,7 +464,7 @@ impl Layout {
                 if matches!(**a, Self::Leaf(value) if value == id)
                     || matches!(**b, Self::Leaf(value) if value == id)
                 {
-                    return Self::split(
+                    return Self::branch(
                         if *axis == Axis::Horizontal {
                             Axis::Vertical
                         } else {
@@ -433,7 +475,7 @@ impl Layout {
                         *b.clone(),
                     );
                 }
-                Self::split(*axis, *ratio, a.rotated(id), b.rotated(id))
+                Self::branch(*axis, *ratio, a.rotated(id), b.rotated(id))
             }
             _ => self.clone(),
         }

@@ -5,10 +5,11 @@ mod hotkeys;
 mod indicator;
 pub(crate) mod installer;
 mod keep_awake;
+mod layout_menu;
 mod manager;
 mod reminders;
 
-use cosmitile::{core::Axis, i18n::Language, pages::PageLayout};
+use cosmitile::{core::Axis, i18n::Language};
 use desktop::{wide, APP_ICON_RESOURCE};
 use manager::Manager;
 use std::{
@@ -25,12 +26,6 @@ use windows_sys::Win32::{
 const TRAY: u32 = WM_APP + 1;
 const REFRESH: u32 = WM_APP + 2;
 const REMINDER_COMMAND: u32 = WM_APP + 3;
-const PAGE_LAYOUTS: [(PageLayout, &str); 4] = [
-    (PageLayout::Automatic, "Automatic (up to 4 windows)"),
-    (PageLayout::TwoColumns, "2 windows side by side"),
-    (PageLayout::MainAndStack, "3 windows: one left, two right"),
-    (PageLayout::Grid, "4 windows in a 2 × 2 grid"),
-];
 thread_local! {
     static STATE: RefCell<Option<Manager>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -123,6 +118,7 @@ unsafe fn show_menu(manager: &mut Manager) {
         false,
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    let mut layout_menu = layout_menu::LayoutMenu::default();
     let layout_display = manager.focused_monitor();
     if let Some((index, display)) = manager
         .monitors
@@ -131,14 +127,7 @@ unsafe fn show_menu(manager: &mut Manager) {
         .find(|(_, m)| Some(&m.id) == layout_display.as_ref())
     {
         let positions = CreatePopupMenu();
-        for (index, (layout, key)) in PAGE_LAYOUTS.iter().enumerate() {
-            append(
-                positions,
-                42 + index,
-                language.text(key),
-                manager.page_layout(&display.id) == *layout,
-            );
-        }
+        layout_menu.populate(positions, manager.page_layout(&display.id), language);
         AppendMenuW(positions, MF_SEPARATOR, 0, null());
         for (index, (label, key)) in [
             ("Swap left", "Left"),
@@ -317,14 +306,15 @@ unsafe fn show_menu(manager: &mut Manager) {
     PostMessageW(manager.hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
     if selected > 0 {
-        if matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=45) {
+        let layout = layout_menu.choice(selected);
+        if layout.is_some() || matches!(selected, 1 | 4 | 6 | 7 | 8 | 30..=33 | 40..=41) {
             if let Some(id) = manager.command_target {
                 SetForegroundWindow(id as HWND);
             }
         }
-        if (42..=45).contains(&selected) {
+        if let Some(layout) = layout {
             if let Some(display) = layout_display {
-                manager.set_page_layout(&display, PAGE_LAYOUTS[(selected - 42) as usize].0);
+                manager.set_page_layout(&display, layout);
                 manager.save_settings();
             }
         } else {

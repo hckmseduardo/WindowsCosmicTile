@@ -1,45 +1,8 @@
 //! Session-local layout pages for one display.
-use crate::core::{choose_target, Axis, Layout, Rect, Size};
-use serde::{Deserialize, Serialize};
+mod presets;
+use crate::core::{choose_target, Layout, Rect, Size};
+pub use presets::{PageLayout, GROUPS};
 use std::collections::BTreeMap;
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PageLayout {
-    #[default]
-    Automatic,
-    TwoColumns,
-    MainAndStack,
-    Grid,
-}
-
-impl PageLayout {
-    fn capacity(self) -> usize {
-        match self {
-            Self::TwoColumns => 2,
-            Self::MainAndStack => 3,
-            Self::Automatic | Self::Grid => 4,
-        }
-    }
-}
-
-// Leaf order matches the spatial order of the tree (left column first).
-fn preset_tree(ids: &[isize]) -> Layout {
-    use Axis::{Horizontal, Vertical};
-    use Layout::Leaf;
-    let pair = |axis, first, second| Layout::split(axis, 0.5, first, second);
-    match *ids {
-        [a] => Leaf(a),
-        [a, b] => pair(Horizontal, Leaf(a), Leaf(b)),
-        [a, b, c] => pair(Horizontal, Leaf(a), pair(Vertical, Leaf(b), Leaf(c))),
-        [a, b, c, d] => pair(
-            Horizontal,
-            pair(Vertical, Leaf(a), Leaf(b)),
-            pair(Vertical, Leaf(c), Leaf(d)),
-        ),
-        _ => unreachable!("a populated page has one to four tiles"),
-    }
-}
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Pages {
@@ -80,7 +43,7 @@ impl Pages {
                 }
                 self.trees.push(tree);
             } else {
-                self.trees.push(preset_tree(group));
+                self.trees.push(layout.tree(group, None));
             }
         }
         if let Some(anchor) = anchor {
@@ -142,15 +105,7 @@ impl Pages {
             if self.layout == PageLayout::Automatic {
                 Self::insert_automatic(tree, id, preferred, work, gap, minimums);
             } else {
-                let mut ids = tree.ids();
-                // Split the full-height left tile when filling a four-window
-                // grid. Its two right-hand neighbors keep their places.
-                if ids.len() == 3 {
-                    ids.insert(1, id);
-                } else {
-                    ids.push(id);
-                }
-                *tree = preset_tree(&ids);
+                *tree = self.layout.tree(&tree.ids(), Some(id));
             }
         } else {
             self.trees.push(Layout::Leaf(id));
@@ -183,7 +138,7 @@ impl Pages {
             self.trees[index] = if self.layout == PageLayout::Automatic {
                 tree
             } else {
-                preset_tree(&tree.ids())
+                self.layout.tree(&tree.ids(), None)
             };
         } else {
             self.trees.remove(index);
@@ -245,11 +200,8 @@ mod tests {
         let area = Rect::new(-1600, 20, 1600, 900);
         pages.select_window(8);
         let original_order: Vec<_> = pages.members().map(|(id, _)| id).collect();
-        for (layout, capacity) in [
-            (PageLayout::TwoColumns, 2),
-            (PageLayout::MainAndStack, 3),
-            (PageLayout::Grid, 4),
-        ] {
+        for &layout in GROUPS.iter().flat_map(|group| group.layouts) {
+            let capacity = layout.capacity();
             pages.set_layout(layout, Some(8), area, 8, &BTreeMap::new());
             assert_eq!(
                 pages.trees.iter().map(Layout::ids).collect::<Vec<_>>(),
@@ -264,6 +216,91 @@ mod tests {
         pages.set_layout(PageLayout::Automatic, None, area, 8, &BTreeMap::new());
         assert_eq!(pages.position(), (1, 3));
         assert!(pages.current().unwrap().contains(8));
+    }
+
+    #[test]
+    fn every_menu_thumbnail_matches_its_distinct_full_page_and_partial_pages_fill_the_work_area() {
+        use std::collections::BTreeSet;
+        let area = Rect::new(-1091, 19, 1080, 720);
+        let mut shapes = BTreeSet::new();
+        let mut totals = [0; 5];
+        for group in GROUPS {
+            for &preset in group.layouts {
+                assert_eq!(preset.capacity(), group.capacity);
+                totals[group.capacity] += 1;
+                let mut pages = Pages::new(preset);
+                let mut previous = Vec::new();
+                for id in 0..group.capacity as isize {
+                    pages.insert(id, None, area, 0, &BTreeMap::new());
+                    let tree = pages.current().unwrap();
+                    let frames = tree.frames(area, 0);
+                    assert_eq!(
+                        frames.keys().copied().collect::<Vec<_>>(),
+                        (0..=id).collect::<Vec<_>>()
+                    );
+                    assert_eq!(
+                        frames.values().map(|r| r.overlap(area)).sum::<i64>(),
+                        area.overlap(area)
+                    );
+                    for (&id, &r) in &frames {
+                        assert_eq!(r.overlap(area), i64::from(r.w) * i64::from(r.h));
+                        assert!(r.w > 0 && r.h > 0);
+                        assert!(frames.range(..id).all(|(_, other)| r.overlap(*other) == 0));
+                    }
+                    previous.push(tree.clone());
+                }
+                let frames = pages.current().unwrap().frames(area, 0);
+                assert_eq!(preset.preview().unwrap().frames(area, 0), frames);
+                let mut signature: Vec<_> = frames.values().map(|r| (r.x, r.y, r.w, r.h)).collect();
+                signature.sort();
+                assert!(shapes.insert(signature), "duplicate layout: {preset:?}");
+                for id in (1..group.capacity).rev() {
+                    pages.remove(id as isize);
+                    assert_eq!(pages.current(), Some(&previous[id - 1]));
+                }
+                assert_eq!(
+                    serde_json::from_str::<PageLayout>(&serde_json::to_string(&preset).unwrap())
+                        .unwrap(),
+                    preset
+                );
+            }
+        }
+        assert_eq!(totals[2..], [6, 6, 25]);
+        for (name, preset) in [
+            ("two_columns", PageLayout::TwoColumns),
+            ("main_and_stack", PageLayout::MainAndStack),
+            ("grid", PageLayout::Grid),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<PageLayout>(name.into()).unwrap(),
+                preset
+            );
+        }
+    }
+
+    #[test]
+    fn equal_strips_remain_equal_with_gaps_on_odd_sized_displays() {
+        let area = Rect::new(-1921, 50, 1921, 1073);
+        for (preset, horizontal) in [
+            (PageLayout::ThreeColumns, true),
+            (PageLayout::ThreeRows, false),
+            (PageLayout::FourColumns, true),
+            (PageLayout::FourRows, false),
+        ] {
+            for gap in [0, 6, 10, 16, 24] {
+                let frames = preset.preview().unwrap().frames(area, gap);
+                let lengths: Vec<_> = frames
+                    .values()
+                    .map(|r| if horizontal { r.w } else { r.h })
+                    .collect();
+                assert!(lengths.iter().max().unwrap() - lengths.iter().min().unwrap() <= 1);
+                let span = if horizontal { area.w } else { area.h };
+                assert_eq!(
+                    lengths.iter().sum::<i32>() + gap * (preset.capacity() as i32 - 1),
+                    span
+                );
+            }
+        }
     }
 
     #[test]

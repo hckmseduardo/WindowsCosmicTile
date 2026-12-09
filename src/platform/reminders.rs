@@ -2,6 +2,7 @@ mod appearance;
 
 use super::desktop::wide;
 use crate::reminders::{Countdown, Reminders};
+use chrono::{DateTime, Local, NaiveDate};
 use cosmitile::i18n::Language;
 use std::{
     mem::size_of,
@@ -35,6 +36,12 @@ const MINUS: i32 = 208;
 const PLUS: i32 = 209;
 const MINUTES: i32 = 210;
 
+const SKIP_WATER: i32 = 211;
+const SERVING: i32 = 212;
+const SERVING_LABEL: i32 = 307;
+const STATISTICS: i32 = 308;
+const TOTALS: i32 = 309;
+const HISTORY: i32 = 310;
 const HEADING: i32 = 301;
 const DETAIL: i32 = 302;
 const MINUTES_LABEL: i32 = 303;
@@ -96,9 +103,10 @@ impl Kind {
     fn size(self) -> (i32, i32) {
         match self {
             Self::TimerSettings => (380, 232),
-            Self::WaterSettings => (380, 194),
+            Self::WaterSettings => (380, 420),
             Self::Timer => (280, 172),
-            Self::TimerAlert | Self::WaterAlert => (378, 66),
+            Self::TimerAlert => (378, 66),
+            Self::WaterAlert => (398, 72),
         }
     }
 
@@ -126,7 +134,12 @@ impl Kind {
                 (MINUTES, [147, 120, 51, 17]),
                 (PLUS, [326, 113, 34, 30]),
                 (UNIT, [203, 119, 26, 18]),
-                (STATUS, [16, 157, 348, 22]),
+                (STATUS, [16, 154, 348, 20]),
+                (SERVING_LABEL, [16, 184, 245, 21]),
+                (SERVING, [273, 181, 90, 24]),
+                (STATISTICS, [16, 222, 348, 22]),
+                (TOTALS, [16, 250, 348, 55]),
+                (HISTORY, [16, 316, 348, 90]),
                 (CLOSE, [341, 23, 28, 28]),
             ],
             Self::Timer => &[
@@ -143,9 +156,10 @@ impl Kind {
                 (DISMISS_ALERT, [332, 18, 34, 30]),
             ],
             Self::WaterAlert => &[
-                (HEADING, [58, 12, 217, 19]),
-                (DETAIL, [58, 35, 217, 16]),
-                (DISMISS_ALERT, [282, 18, 84, 30]),
+                (HEADING, [58, 13, 171, 20]),
+                (DETAIL, [58, 38, 171, 20]),
+                (DISMISS_ALERT, [231, 20, 87, 32]),
+                (SKIP_WATER, [324, 20, 62, 32]),
             ],
         }
     }
@@ -164,6 +178,7 @@ pub struct ReminderUi {
     water_alert: HWND,
     alert_monitor: HMONITOR,
     pub(super) state: Reminders,
+    displayed_history: Option<(NaiveDate, usize, Language)>,
     launch_time: SystemTime,
     launch_instant: Instant,
 }
@@ -191,6 +206,7 @@ impl ReminderUi {
             water_alert: null_mut(),
             alert_monitor: null_mut(),
             state: Reminders::default(),
+            displayed_history: None,
             launch_time: SystemTime::now(),
             launch_instant: Instant::now(),
         }
@@ -247,6 +263,10 @@ impl ReminderUi {
         if !hwnd.is_null() {
             if IsWindowVisible(hwnd) == 0 {
                 set_text(hwnd, MINUTES, &minutes.to_string());
+                if kind == Kind::WaterSettings {
+                    set_text(hwnd, SERVING, &self.state.hydration.serving_ml.to_string());
+                    self.displayed_history = None;
+                }
             }
             ShowWindow(hwnd, SW_SHOWNORMAL);
             SetForegroundWindow(hwnd);
@@ -274,6 +294,13 @@ impl ReminderUi {
                 changed = *stored != minutes;
                 *stored = minutes;
                 set_text(source, MINUTES, &minutes.to_string());
+            }
+            if !timer && command == SERVING {
+                let hydration = &mut self.state.hydration;
+                if let Ok(ml) = text(source, SERVING).trim().parse::<u32>() {
+                    hydration.serving_ml = ml.clamp(1, 5000);
+                }
+                set_text(source, SERVING, &hydration.serving_ml.to_string());
             }
             match command {
                 TOGGLE if timer => {
@@ -313,12 +340,11 @@ impl ReminderUi {
                 }
                 _ => (),
             }
-        } else if command == DISMISS_ALERT {
-            if source == self.timer_alert {
-                self.state.timer_alert = false;
-            } else if source == self.water_alert {
-                self.state.water_alert = false;
-            }
+        } else if source == self.timer_alert && command == DISMISS_ALERT {
+            self.state.timer_alert = false;
+        } else if source == self.water_alert && matches!(command, DISMISS_ALERT | SKIP_WATER) {
+            self.state
+                .respond_to_water(command == DISMISS_ALERT, SystemTime::now());
         }
         self.update(language);
         changed
@@ -385,9 +411,9 @@ impl ReminderUi {
             }
             if message.wParam == VK_RETURN as usize {
                 match GetDlgCtrlID(message.hwnd) {
-                    MINUTES => post_command(hwnd, MINUTES),
-                    SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | CLOSE | TOGGLE | MINUS
-                    | PLUS => {
+                    id @ (MINUTES | SERVING) => post_command(hwnd, id),
+                    SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE
+                    | TOGGLE | MINUS | PLUS => {
                         PostMessageW(message.hwnd, BM_CLICK, 0, 0);
                     }
                     _ => return false,
@@ -463,6 +489,7 @@ impl ReminderUi {
                 None => language.text("Off").to_owned(),
             };
             set_text(hwnd, STATUS, &status);
+            self.refresh_history(language);
         }
         if IsWindowVisible(self.timer) != 0 {
             let hwnd = self.timer;
@@ -483,6 +510,52 @@ impl ReminderUi {
             }
         }
         self.update_alerts(language);
+    }
+
+    unsafe fn refresh_history(&mut self, language: Language) {
+        let today = Local::now().date_naive();
+        let hydration = &self.state.hydration;
+        let key = (today, hydration.drinks.len(), language);
+        if self.displayed_history == Some(key) {
+            return;
+        }
+
+        let totals = hydration.totals(today);
+        let summary = format!(
+            "{}  ·  {} mL\r\n{}  ·  {} mL\r\n{}  ·  {} mL",
+            language.text("Today"),
+            totals.today,
+            language.text("Last 7 days"),
+            totals.week,
+            language.text("All time"),
+            totals.all
+        );
+        set_text(self.water_settings, TOTALS, &summary);
+        let list = GetDlgItem(self.water_settings, HISTORY);
+        SendMessageW(list, WM_SETREDRAW, 0, 0);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        if hydration.drinks.is_empty() {
+            SendMessageW(
+                list,
+                LB_ADDSTRING,
+                0,
+                wide(language.text("No drinks recorded yet")).as_ptr() as isize,
+            );
+        } else {
+            let pattern = if language == Language::English {
+                "%Y-%m-%d %H:%M"
+            } else {
+                "%d/%m/%Y %H:%M"
+            };
+            for drink in hydration.drinks.iter().rev() {
+                let date = DateTime::<Local>::from(drink.confirmed_at);
+                let line = format!("{}    ·    {} mL", date.format(pattern), drink.milliliters);
+                SendMessageW(list, LB_ADDSTRING, 0, wide(&line).as_ptr() as isize);
+            }
+        }
+        SendMessageW(list, WM_SETREDRAW, 1, 0);
+        InvalidateRect(list, null(), 1);
+        self.displayed_history = Some(key);
     }
 
     unsafe fn update_alerts(&mut self, language: Language) {
@@ -517,6 +590,14 @@ impl ReminderUi {
                 *hwnd = create(self.owner, kind, language, self.alert_monitor);
             }
             if !hwnd.is_null() {
+                if kind == Kind::WaterAlert {
+                    let detail = format!(
+                        "{} · {} mL",
+                        language.text("One serving"),
+                        self.state.hydration.serving_ml
+                    );
+                    set_text(*hwnd, DETAIL, &detail);
+                }
                 let dpi = GetDpiForWindow(*hwnd) as i32;
                 let rect = bounds(*hwnd);
                 let x = (area.right - (rect.right - rect.left) - scale(16, dpi)).max(area.left);
@@ -622,13 +703,18 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
     }
     for &(id, _) in kind.controls() {
         let (class, style) = match id {
-            MINUTES => (
+            MINUTES | SERVING => (
                 windows_sys::core::w!("EDIT"),
                 WS_TABSTOP | (ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL) as u32,
             ),
-            SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | CLOSE | TOGGLE | MINUS | PLUS => (
+            SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE | TOGGLE
+            | MINUS | PLUS => (
                 windows_sys::core::w!("BUTTON"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            HISTORY => (
+                windows_sys::core::w!("LISTBOX"),
+                WS_TABSTOP | WS_VSCROLL | LBS_NOINTEGRALHEIGHT as u32,
             ),
             CLOCK => (windows_sys::core::w!("STATIC"), SS_CENTER | SS_CENTERIMAGE),
             HEADING | STATUS if !kind.settings() => {
@@ -653,6 +739,9 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
     }
     if kind.settings() {
         SendDlgItemMessageW(hwnd, MINUTES, EM_SETLIMITTEXT, 3, 0);
+    }
+    if kind == Kind::WaterSettings {
+        SendDlgItemMessageW(hwnd, SERVING, EM_SETLIMITTEXT, 4, 0);
     }
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
     let (width, height) = kind.size();
@@ -698,6 +787,8 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
         Kind::WaterSettings => &[
             (DETAIL, "A visual alert at regular intervals."),
             (MINUTES_LABEL, "Repeat every"),
+            (SERVING_LABEL, "Volume per drink (mL)"),
+            (STATISTICS, "Hydration statistics"),
             (MINUS, "Decrease interval"),
             (PLUS, "Increase interval"),
             (UNIT, "min"),
@@ -705,10 +796,7 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
         ],
         Kind::Timer => &[(RESET, "Reset"), (CLOSE, "Hide floating timer")],
         Kind::TimerAlert => &[(DETAIL, "The countdown has ended."), (DISMISS_ALERT, "OK")],
-        Kind::WaterAlert => &[
-            (DETAIL, "Take a break to hydrate."),
-            (DISMISS_ALERT, "I drank"),
-        ],
+        Kind::WaterAlert => &[(SKIP_WATER, "Skip"), (DISMISS_ALERT, "I drank")],
     };
     for &(id, key) in labels {
         set_text(hwnd, id, language.text(key));
@@ -772,9 +860,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 (CLOSE, BN_CLICKED) => {
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
-                (MINUTES, EN_KILLFOCUS)
+                (MINUTES | SERVING, EN_KILLFOCUS)
                 | (
-                    SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | TOGGLE | MINUS | PLUS,
+                    SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | TOGGLE | MINUS
+                    | PLUS,
                     BN_CLICKED,
                 ) => post_command(hwnd, id),
                 _ => (),
@@ -782,13 +871,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             0
         }
         WM_CLOSE => {
-            if kind.alert() {
+            if kind == Kind::WaterAlert {
+                post_command(hwnd, SKIP_WATER);
+            } else if kind == Kind::TimerAlert {
                 post_command(hwnd, DISMISS_ALERT);
             } else if kind == Kind::Timer {
                 post_command(hwnd, CLOSE);
             } else {
                 if kind.settings() {
                     post_command(hwnd, MINUTES);
+                    if kind == Kind::WaterSettings {
+                        post_command(hwnd, SERVING);
+                    }
                 }
                 ShowWindow(hwnd, SW_HIDE);
             }
@@ -833,7 +927,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             appearance::button(hwnd, kind, &*(l as *const DRAWITEMSTRUCT));
             1
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             appearance::control_colors(hwnd, kind, w as HDC, GetDlgCtrlID(l as HWND)) as isize
         }
         WM_NCDESTROY => {

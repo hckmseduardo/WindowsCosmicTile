@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.16
+
+- Choose **Already drank** to record the time and serving size, or **Skip** to dismiss a hydration reminder. View your local history and totals for today, the last seven days and all time in Hydration statistics. Each logged drink keeps its original volume.
+
 ## 0.2.15
 
 - The daily update prompt offers separate actions to update, skip the version, or be reminded at the next daily check.

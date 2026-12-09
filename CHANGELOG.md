@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.14
+
+- Choose a two-, three-, or four-window page layout for each display from **Window positions**. The menu also lets you swap the focused tile with a neighbor.
+- Keep the focused window visible when switching layouts and finish placing tiles that Windows restores asynchronously.
+
 ## 0.2.13
 
 - Group tiled windows into pages of up to four on each enabled display. Selecting a window brings its page forward. Use Ctrl + Alt + Page Up or Page Down to turn pages.

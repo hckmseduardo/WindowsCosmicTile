@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.13
 
 - Group tiled windows into pages of up to four on each enabled display. Selecting a window brings its page forward. Use Ctrl + Alt + Page Up or Page Down to turn pages.
 

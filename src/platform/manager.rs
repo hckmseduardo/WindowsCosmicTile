@@ -584,8 +584,12 @@ impl Manager {
                             | PageWindow::AwaitingActivation(_)
                             | PageWindow::Returning(_),
                         ) if !iconic => {
-                            self.page_windows.remove(&id);
-                            returned = true;
+                            // A restore can finish between EnumWindows and this
+                            // check. apply() can only position discovered windows.
+                            if self.windows.contains_key(&id) {
+                                self.page_windows.remove(&id);
+                                returned = true;
+                            }
                         }
                         Some(PageWindow::Returning(sent)) if now - sent < POSITION_TIMEOUT => (),
                         Some(_) => {

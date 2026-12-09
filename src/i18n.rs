@@ -23,6 +23,12 @@ impl Language {
     }
     pub fn text(self, key: &'static str) -> &'static str {
         match (self, key) {
+            (Self::French, "Page") => "Page",
+            (Self::Portuguese, "Page") => "Página",
+            (Self::French, "Previous page") => "Page précédente",
+            (Self::Portuguese, "Previous page") => "Página anterior",
+            (Self::French, "Next page") => "Page suivante",
+            (Self::Portuguese, "Next page") => "Próxima página",
             (Self::French, "Toggle focused display") => "Activer/désactiver l’écran actif",
             (Self::French, "Toggle all displays") => "Activer/désactiver tous les écrans",
             (Self::French, "Active window hint") => "Bordure de la fenêtre active",

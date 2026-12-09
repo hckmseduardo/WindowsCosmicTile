@@ -90,11 +90,18 @@ unsafe fn show_menu(manager: &mut Manager) {
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     for (index, monitor) in manager.monitors.iter().enumerate() {
+        let page = manager
+            .layouts
+            .get(&monitor.id)
+            .map(|pages| pages.position())
+            .filter(|(_, count)| *count > 1)
+            .map(|(index, count)| format!(" · {} {}/{count}", language.text("Page"), index + 1))
+            .unwrap_or_default();
         append(
             menu,
             100 + index,
             &format!(
-                "{} {} · {}",
+                "{} {} · {}{page}",
                 language.text("Display"),
                 index + 1,
                 monitor.id
@@ -118,6 +125,8 @@ unsafe fn show_menu(manager: &mut Manager) {
     for (id, key, shortcut, checked) in [
         (9, "Active window hint", "Ctrl+Alt+H", manager.hint_enabled),
         (4, "Float focused window", "Ctrl+Alt+F", false),
+        (40, "Previous page", "Ctrl+Alt+PgUp", false),
+        (41, "Next page", "Ctrl+Alt+PgDn", false),
         (7, "Resize mode", "Ctrl+Alt+R", manager.resize),
         (8, "Rotate split", "Ctrl+Alt+O", false),
         (6, "Move to next display", "Ctrl+Alt+M", false),
@@ -257,7 +266,7 @@ unsafe fn show_menu(manager: &mut Manager) {
     PostMessageW(manager.hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
     if selected > 0 {
-        if matches!(selected, 1 | 4 | 6 | 7 | 8) && !original.is_null() {
+        if matches!(selected, 1 | 4 | 6 | 7 | 8 | 40 | 41) && !original.is_null() {
             SetForegroundWindow(original);
         }
         command(manager, selected);
@@ -271,6 +280,8 @@ unsafe fn help(manager: &Manager) {
         ("Ctrl+Alt+Shift+T", "Toggle all displays"),
         ("Ctrl+Alt+F / G", "Float focused window"),
         ("Ctrl+Alt+← ↑ ↓ →", "Focus window"),
+        ("Ctrl+Alt+PgUp", "Previous page"),
+        ("Ctrl+Alt+PgDn", "Next page"),
         ("Ctrl+Alt+Shift+← ↑ ↓ →", "Swap windows"),
         ("Ctrl+Alt+R", "Resize mode"),
         ("← / → (R)", "Decrease/increase width"),
@@ -365,6 +376,11 @@ unsafe fn command(manager: &mut Manager, id: i32) {
         30..=33 => {
             let (_, x, y) = hotkeys::DIRECTIONS[(id - 30) as usize];
             manager.swap_direction(x, y);
+        }
+        40 | 41 => {
+            if let Some(key) = manager.focused_monitor() {
+                manager.turn_page(&key, id == 41);
+            }
         }
         50 => manager.resize_axis(Axis::Horizontal, 0.04),
         51 => manager.resize_axis(Axis::Horizontal, -0.04),

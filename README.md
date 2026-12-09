@@ -11,18 +11,18 @@ Independent monitors · Visible focus · Keyboard resizing · No web runtime
 
 [![Windows builds](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml/badge.svg)](https://github.com/hckmseduardo/WindowsCosmicTile/actions/workflows/build.yml)
 
-[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.12) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
+[Official website](https://cosmictile.app.amazing-ai.tools) · [Download preview](https://github.com/hckmseduardo/WindowsCosmicTile/releases/tag/v0.2.13) · [Quick start](docs/QUICKSTART.md) · [Shortcuts](#keyboard-shortcuts) · [Report a bug](https://github.com/hckmseduardo/WindowsCosmicTile/issues/new?template=bug_report.md)
 
 </div>
 
-> **v0.2.12 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
+> **v0.2.13 preview.** Independent project, not affiliated with System76. Native builds are provided for **x64** and **ARM64**. This is a first Windows implementation, not a claim of complete COSMIC feature parity or compatibility with every application.
 
 ## Choose your download
 
 | Your computer | Native package |
 | --- | --- |
-| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.12/WindowsCosmicTile-v0.2.12-windows-x64.zip) |
-| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.12/WindowsCosmicTile-v0.2.12-windows-arm64.zip) |
+| Intel / AMD 64-bit Windows | [Windows x64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.13/WindowsCosmicTile-v0.2.13-windows-x64.zip) |
+| Windows on ARM, including Snapdragon | [Windows ARM64 ZIP](https://github.com/hckmseduardo/WindowsCosmicTile/releases/download/v0.2.13/WindowsCosmicTile-v0.2.13-windows-arm64.zip) |
 
 The ARM64 file is built for `aarch64-pc-windows-msvc`; it is not a renamed x64 executable. Both are 64-bit builds. The app targets current Windows 10/11 desktop systems; Windows 11 is recommended, particularly on ARM. Windows 10 application compatibility has not been interactively validated.
 
@@ -66,7 +66,7 @@ The executable is **not Authenticode signed**. SmartScreen can warn about an unk
 Every release ZIP has a matching `.sha256` file:
 
 ```powershell
-Get-FileHash .\WindowsCosmicTile-v0.2.12-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\WindowsCosmicTile-v0.2.13-windows-x64.zip -Algorithm SHA256
 ```
 
 Compare the hash with the text in the corresponding checksum file.
@@ -83,6 +83,15 @@ The tray menu lists each connected display by its Windows device ID. Its checkma
 - Disabling one display restores its managed windows while the others remain active.
 - Sending a window to an inactive monitor leaves it floating there.
 - Newly attached displays start disabled. Existing enabled displays remain enabled when another is removed.
+
+### Window pages
+
+Each enabled display shows its first four tiled windows and groups the rest into pages of up to four. The foreground windows come first when you enable tiling. Each page keeps its own splits, sizes and window order.
+
+- Select a window with **Alt + Tab** or the taskbar to show its page. Windows on other pages stay minimized and keep running.
+- Press **Ctrl + Alt + Page Down** for the next page or **Ctrl + Alt + Page Up** for the previous one. The shortcuts wrap in both directions. The tray also shows each display’s page number and has both commands.
+- **Ctrl + Alt + arrow** continues to focus the nearest window in that direction. From a tiled window with no directional neighbor, it continues to the next or previous page.
+- Floating windows and dialogs are outside the four-tile limit. Disabling tiling or quitting normally brings back windows parked by CosmicTile. Windows you minimized yourself stay minimized.
 
 ### Resize with the keyboard
 
@@ -152,6 +161,7 @@ If you use v0.2.2 or earlier, install the current preview manually to get in-app
 | `Ctrl + Alt + Shift + T` | Toggle all displays |
 | `Ctrl + Alt + F / G` | Toggle focused window floating |
 | `Ctrl + Alt + arrows` | Focus a window in that direction, including across displays with tiling off |
+| `Ctrl + Alt + Page Up / Page Down` | Previous / next page on the focused display |
 | `Ctrl + Alt + Shift + arrows` | Swap with a tiled window in that direction on the same display |
 | `Ctrl + Alt + R` | Enter/exit resize mode |
 | `Left / Right` in resize mode | Reduce/increase width |

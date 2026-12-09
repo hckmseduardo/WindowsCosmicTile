@@ -13,6 +13,8 @@ pub unsafe fn register(hwnd: HWND) -> usize {
         (7, b'R' as u32, MOD_CONTROL | MOD_ALT),
         (8, b'O' as u32, MOD_CONTROL | MOD_ALT),
         (9, b'H' as u32, MOD_CONTROL | MOD_ALT),
+        (40, VK_PRIOR.into(), MOD_CONTROL | MOD_ALT),
+        (41, VK_NEXT.into(), MOD_CONTROL | MOD_ALT),
         (50, 0xBB, MOD_CONTROL | MOD_ALT),
         (51, 0xBD, MOD_CONTROL | MOD_ALT),
         (52, 0xBB, MOD_CONTROL | MOD_ALT | MOD_SHIFT),

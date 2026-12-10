@@ -334,3 +334,62 @@ pub(super) unsafe fn paint(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     }
     SelectObject(dc, old);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reminders::Drink;
+    use chrono::TimeZone;
+    use std::rc::Rc;
+
+    #[test]
+    fn calendar_selection_loads_saved_drinks_and_refreshes_without_losing_the_month() {
+        unsafe {
+            let mut ui = ReminderUi::new(null_mut());
+            let hwnd = create(
+                null_mut(),
+                Kind::Statistics,
+                Language::Portuguese,
+                cursor_monitor(),
+            );
+            assert!(!hwnd.is_null());
+            let date = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+            let drink = Drink {
+                confirmed_at: Local
+                    .with_ymd_and_hms(2024, 2, 29, 9, 30, 0)
+                    .unwrap()
+                    .into(),
+                milliliters: 250,
+            };
+            let mut hydration = Hydration::default();
+            ui.chart.refresh(hwnd, &hydration, Language::Portuguese);
+            assert_ne!(
+                SendDlgItemMessageW(
+                    hwnd,
+                    DATE,
+                    DTM_SETSYSTEMTIME,
+                    GDT_VALID as usize,
+                    &system_date(date) as *const _ as isize
+                ),
+                0
+            );
+            ui.chart.command(hwnd, DATE);
+            ui.chart.command(hwnd, MONTH);
+            ui.chart.refresh(hwnd, &hydration, Language::Portuguese);
+            assert_eq!(SendDlgItemMessageW(hwnd, BUCKETS, LB_GETCOUNT, 0, 0), 29);
+            assert_eq!(text(hwnd, CHART), "Nenhuma confirmação neste período");
+            Rc::make_mut(&mut hydration.drinks).push(drink);
+            ui.chart.refresh(hwnd, &hydration, Language::Portuguese);
+            assert_eq!(picker_date(hwnd), Some(date));
+            assert_eq!(
+                SendDlgItemMessageW(hwnd, BUCKETS, LB_GETITEMDATA, 28, 0),
+                250
+            );
+            assert!(text(hwnd, PERIOD_TOTAL).ends_with("250 mL"));
+            ui.chart.command(hwnd, TODAY);
+            ui.chart.refresh(hwnd, &hydration, Language::Portuguese);
+            assert_eq!(picker_date(hwnd), Some(Local::now().date_naive()));
+            DestroyWindow(hwnd);
+        }
+    }
+}

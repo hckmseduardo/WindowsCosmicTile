@@ -248,6 +248,11 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
 }
 
 pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) -> HBRUSH {
+    if id == DATE {
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+        SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+        return GetSysColorBrush(COLOR_WINDOW);
+    }
     let visual = GetWindowLongPtrW(hwnd, VISUAL_SLOT);
     let colors = colors(kind, visual);
     let background = if matches!(id, MINUTES | UNIT | SERVING | HISTORY | BUCKETS) {

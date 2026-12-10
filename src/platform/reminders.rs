@@ -827,6 +827,20 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
 }
 
 unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
+    if kind == Kind::Statistics {
+        let date_format = if language == Language::English {
+            "yyyy'-'MM'-'dd"
+        } else {
+            "dd'/'MM'/'yyyy"
+        };
+        SendDlgItemMessageW(
+            hwnd,
+            DATE,
+            windows_sys::Win32::UI::Controls::DTM_SETFORMATW,
+            0,
+            wide(date_format).as_ptr() as isize,
+        );
+    }
     let title = language.text(kind.title());
     SetWindowTextW(hwnd, wide(title).as_ptr());
     set_text(hwnd, HEADING, title);

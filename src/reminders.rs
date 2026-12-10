@@ -1,3 +1,5 @@
+pub mod chart;
+
 use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;

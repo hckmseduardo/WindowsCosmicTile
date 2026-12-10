@@ -1,3 +1,3 @@
-# CosmicTile v0.2.17 for Windows
+# CosmicTile v0.2.18 for Windows
 
-On a display with tiling enabled, press **Ctrl + Alt + L** to cycle to the next layout or **Ctrl + Alt + Shift + L** to go back. A floating strip highlights the selected layout between thumbnails of the previous and next options. It stays visible for three seconds after the last change and keeps keyboard focus in your window.
+Open **Hydration statistics** to see how much water you logged. The day view shows milliliters by hour. The week and month views show daily totals. Choose a date in the calendar or use the arrows to browse earlier periods. **Today** returns to the current period.

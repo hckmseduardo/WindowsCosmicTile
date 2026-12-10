@@ -38,7 +38,7 @@ fn colors(kind: Kind, visual: isize) -> Colors {
             tint: 0x313c59,
             pressed: 0x404e71,
         },
-        Kind::WaterSettings => Colors {
+        Kind::WaterSettings | Kind::Statistics => Colors {
             surface: PANEL,
             edge: LINE,
             accent: BLUE,
@@ -69,7 +69,7 @@ fn colors(kind: Kind, visual: isize) -> Colors {
     }
 }
 
-fn color(rgb: u32) -> COLORREF {
+pub(super) fn color(rgb: u32) -> COLORREF {
     ((rgb >> 16) & 0xff) | (rgb & 0xff00) | ((rgb & 0xff) << 16)
 }
 
@@ -91,7 +91,7 @@ fn inset(rect: RECT, amount: i32) -> RECT {
     }
 }
 
-unsafe fn fill(dc: HDC, area: &RECT, rgb: u32) {
+pub(super) unsafe fn fill(dc: HDC, area: &RECT, rgb: u32) {
     SetDCBrushColor(dc, color(rgb));
     FillRect(dc, area, GetStockObject(DC_BRUSH) as HBRUSH);
 }
@@ -208,13 +208,15 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
             Icon::Water
         };
         draw_icon(dc, rect(dpi, 24, 31, 22, 22), colors.accent, icon);
-        bordered(
-            dc,
-            rect(dpi, 16, 109, 348, 38),
-            scale(8, dpi),
-            0x2e3b49,
-            INPUT,
-        );
+        if kind != Kind::Statistics {
+            bordered(
+                dc,
+                rect(dpi, 16, 109, 348, 38),
+                scale(8, dpi),
+                0x2e3b49,
+                INPUT,
+            );
+        }
     } else if kind == Kind::Timer {
         draw_icon(dc, rect(dpi, 10, 11, 15, 15), MUTED, Icon::Grip);
         draw_icon(dc, rect(dpi, 29, 11, 15, 15), colors.accent, Icon::Timer);
@@ -246,9 +248,14 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
 }
 
 pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) -> HBRUSH {
+    if id == DATE {
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+        SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+        return GetSysColorBrush(COLOR_WINDOW);
+    }
     let visual = GetWindowLongPtrW(hwnd, VISUAL_SLOT);
     let colors = colors(kind, visual);
-    let background = if matches!(id, MINUTES | UNIT | SERVING | HISTORY) {
+    let background = if matches!(id, MINUTES | UNIT | SERVING | HISTORY | BUCKETS) {
         INPUT
     } else {
         colors.surface

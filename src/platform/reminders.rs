@@ -1,4 +1,7 @@
 mod appearance;
+mod chart;
+
+use chart::{ChartView, BUCKETS, CHART, DATE, DAY, MONTH, NEXT, PREVIOUS, TODAY, WEEK};
 
 use super::desktop::wide;
 use crate::reminders::{Countdown, Reminders};
@@ -69,6 +72,7 @@ enum Kind {
     Timer,
     TimerAlert,
     WaterAlert,
+    Statistics,
 }
 
 impl Kind {
@@ -78,12 +82,16 @@ impl Kind {
             3 => Self::Timer,
             4 => Self::TimerAlert,
             5 => Self::WaterAlert,
+            6 => Self::Statistics,
             _ => Self::TimerSettings,
         }
     }
 
     fn settings(self) -> bool {
-        matches!(self, Self::TimerSettings | Self::WaterSettings)
+        matches!(
+            self,
+            Self::TimerSettings | Self::WaterSettings | Self::Statistics
+        )
     }
 
     fn alert(self) -> bool {
@@ -94,6 +102,7 @@ impl Kind {
         match self {
             Self::TimerSettings => "Floating timer",
             Self::WaterSettings => "Water reminder",
+            Self::Statistics => "Hydration statistics",
             Self::Timer => "Timer",
             Self::TimerAlert => "Time is up",
             Self::WaterAlert => "Time to drink water",
@@ -104,6 +113,7 @@ impl Kind {
         match self {
             Self::TimerSettings => (380, 232),
             Self::WaterSettings => (380, 420),
+            Self::Statistics => (480, 416),
             Self::Timer => (280, 172),
             Self::TimerAlert => (378, 66),
             Self::WaterAlert => (398, 72),
@@ -112,6 +122,7 @@ impl Kind {
 
     fn controls(self) -> &'static [(i32, [i32; 4])] {
         match self {
+            Self::Statistics => chart::CONTROLS,
             Self::TimerSettings => &[
                 (HEADING, [66, 24, 222, 23]),
                 (DETAIL, [66, 50, 278, 29]),
@@ -137,7 +148,7 @@ impl Kind {
                 (STATUS, [16, 154, 348, 20]),
                 (SERVING_LABEL, [16, 184, 245, 21]),
                 (SERVING, [273, 181, 90, 24]),
-                (STATISTICS, [16, 222, 348, 22]),
+                (STATISTICS, [16, 215, 348, 30]),
                 (TOTALS, [16, 250, 348, 55]),
                 (HISTORY, [16, 316, 348, 90]),
                 (CLOSE, [341, 23, 28, 28]),
@@ -178,6 +189,8 @@ pub struct ReminderUi {
     water_alert: HWND,
     alert_monitor: HMONITOR,
     pub(super) state: Reminders,
+    statistics: HWND,
+    chart: ChartView,
     displayed_history: Option<(NaiveDate, usize, Language)>,
     launch_time: SystemTime,
     launch_instant: Instant,
@@ -206,6 +219,8 @@ impl ReminderUi {
             water_alert: null_mut(),
             alert_monitor: null_mut(),
             state: Reminders::default(),
+            statistics: null_mut(),
+            chart: ChartView::default(),
             displayed_history: None,
             launch_time: SystemTime::now(),
             launch_instant: Instant::now(),
@@ -317,6 +332,16 @@ impl ReminderUi {
                     self.water_enabled = !self.water_enabled;
                     changed = true;
                 }
+                STATISTICS if !timer => {
+                    if self.statistics.is_null() {
+                        let monitor = MonitorFromWindow(source, MONITOR_DEFAULTTONEAREST);
+                        self.statistics = create(self.owner, Kind::Statistics, language, monitor);
+                    }
+                    if !self.statistics.is_null() {
+                        ShowWindow(self.statistics, SW_SHOWNORMAL);
+                        SetForegroundWindow(self.statistics);
+                    }
+                }
                 SHOW_TIMER => self.show_timer(language),
                 TIMER_ACTION if timer && self.timer_enabled => {
                     if matches!(self.state.countdown, Countdown::Idle | Countdown::Finished) {
@@ -330,6 +355,8 @@ impl ReminderUi {
                 self.state
                     .set_water_interval(self.water_interval(), self.now());
             }
+        } else if source == self.statistics {
+            self.chart.command(source, command);
         } else if source == self.timer {
             match command {
                 TIMER_ACTION if self.timer_enabled => self.toggle_timer(),
@@ -391,7 +418,14 @@ impl ReminderUi {
 
     pub unsafe fn display_changed(&mut self, language: Language) {
         self.alert_monitor = null_mut();
-        for hwnd in [self.timer, self.timer_settings, self.water_settings] {
+        self.chart.invalidate();
+        self.displayed_history = None;
+        for hwnd in [
+            self.timer,
+            self.timer_settings,
+            self.water_settings,
+            self.statistics,
+        ] {
             if !hwnd.is_null() {
                 keep_on_screen(hwnd);
             }
@@ -413,7 +447,8 @@ impl ReminderUi {
                 match GetDlgCtrlID(message.hwnd) {
                     id @ (MINUTES | SERVING) => post_command(hwnd, id),
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE
-                    | TOGGLE | MINUS | PLUS => {
+                    | TOGGLE | MINUS | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK
+                    | MONTH => {
                         PostMessageW(message.hwnd, BM_CLICK, 0, 0);
                     }
                     _ => return false,
@@ -424,10 +459,11 @@ impl ReminderUi {
         IsDialogMessageW(hwnd, message) != 0
     }
 
-    fn windows(&self) -> [(HWND, Kind); 5] {
+    fn windows(&self) -> [(HWND, Kind); 6] {
         [
             (self.timer_settings, Kind::TimerSettings),
             (self.water_settings, Kind::WaterSettings),
+            (self.statistics, Kind::Statistics),
             (self.timer, Kind::Timer),
             (self.timer_alert, Kind::TimerAlert),
             (self.water_alert, Kind::WaterAlert),
@@ -508,6 +544,10 @@ impl ReminderUi {
                 let track = appearance::track(GetDpiForWindow(hwnd) as i32);
                 InvalidateRect(hwnd, &track, 0);
             }
+        }
+        if IsWindowVisible(self.statistics) != 0 {
+            self.chart
+                .refresh(self.statistics, &self.state.hydration, language);
         }
         self.update_alerts(language);
     }
@@ -678,6 +718,9 @@ unsafe fn keep_on_screen(hwnd: HWND) {
 }
 
 unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR) -> HWND {
+    if kind == Kind::Statistics {
+        chart::init_date_control();
+    }
     let area = work_area(monitor).unwrap_or_default();
     let mut ex_style = WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT;
     if !kind.settings() {
@@ -712,7 +755,20 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 windows_sys::core::w!("BUTTON"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
-            HISTORY => (
+            DATE => (
+                windows_sys::Win32::UI::Controls::DATETIMEPICK_CLASSW,
+                WS_TABSTOP | windows_sys::Win32::UI::Controls::DTS_SHORTDATECENTURYFORMAT,
+            ),
+            DAY | WEEK | MONTH => (
+                windows_sys::core::w!("BUTTON"),
+                WS_TABSTOP | (BS_RADIOBUTTON | BS_PUSHLIKE) as u32,
+            ),
+            PREVIOUS | NEXT | TODAY | STATISTICS => (windows_sys::core::w!("BUTTON"), WS_TABSTOP),
+            CHART => (
+                windows_sys::core::w!("STATIC"),
+                windows_sys::Win32::System::SystemServices::SS_OWNERDRAW,
+            ),
+            HISTORY | BUCKETS => (
                 windows_sys::core::w!("LISTBOX"),
                 WS_TABSTOP | WS_VSCROLL | LBS_NOINTEGRALHEIGHT as u32,
             ),
@@ -737,7 +793,7 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
             null(),
         );
     }
-    if kind.settings() {
+    if matches!(kind, Kind::TimerSettings | Kind::WaterSettings) {
         SendDlgItemMessageW(hwnd, MINUTES, EM_SETLIMITTEXT, 3, 0);
     }
     if kind == Kind::WaterSettings {
@@ -771,10 +827,34 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
 }
 
 unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
+    if kind == Kind::Statistics {
+        let date_format = if language == Language::English {
+            "yyyy'-'MM'-'dd"
+        } else {
+            "dd'/'MM'/'yyyy"
+        };
+        SendDlgItemMessageW(
+            hwnd,
+            DATE,
+            windows_sys::Win32::UI::Controls::DTM_SETFORMATW,
+            0,
+            wide(date_format).as_ptr() as isize,
+        );
+    }
     let title = language.text(kind.title());
     SetWindowTextW(hwnd, wide(title).as_ptr());
     set_text(hwnd, HEADING, title);
     let labels: &[(i32, &'static str)] = match kind {
+        Kind::Statistics => &[
+            (DAY, "Day"),
+            (WEEK, "Week"),
+            (MONTH, "Month"),
+            (PREVIOUS, "Previous"),
+            (NEXT, "Next"),
+            (TODAY, "Today"),
+            (CHART, "No drinks in this period"),
+            (CLOSE, "Close"),
+        ],
         Kind::TimerSettings => &[
             (DETAIL, "A visual alert when the countdown ends."),
             (MINUTES_LABEL, "Duration"),
@@ -863,10 +943,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 (MINUTES | SERVING, EN_KILLFOCUS)
                 | (
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | TOGGLE | MINUS
-                    | PLUS,
+                    | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK | MONTH,
                     BN_CLICKED,
                 ) => post_command(hwnd, id),
                 _ => (),
+            }
+            0
+        }
+        WM_NOTIFY if kind == Kind::Statistics => {
+            let notification = &*(l as *const windows_sys::Win32::UI::Controls::NMHDR);
+            if notification.idFrom == DATE as usize
+                && notification.code == windows_sys::Win32::UI::Controls::DTN_DATETIMECHANGE
+            {
+                post_command(hwnd, DATE);
             }
             0
         }
@@ -878,7 +967,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             } else if kind == Kind::Timer {
                 post_command(hwnd, CLOSE);
             } else {
-                if kind.settings() {
+                if matches!(kind, Kind::TimerSettings | Kind::WaterSettings) {
                     post_command(hwnd, MINUTES);
                     if kind == Kind::WaterSettings {
                         post_command(hwnd, SERVING);
@@ -924,7 +1013,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             0
         }
         WM_DRAWITEM => {
-            appearance::button(hwnd, kind, &*(l as *const DRAWITEMSTRUCT));
+            let draw = &*(l as *const DRAWITEMSTRUCT);
+            if draw.CtlID as i32 == CHART {
+                chart::paint(hwnd, draw);
+            } else {
+                appearance::button(hwnd, kind, draw);
+            }
             1
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {

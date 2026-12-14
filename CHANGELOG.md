@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.19
+
+- Hydration statistics now opens full screen with colorful gradient bars and clearer volume totals. Browse by day, week, or month, and press Escape to close.
+
 ## 0.2.18
 
 - Open **Hydration statistics** to see how much water you logged. The day view shows milliliters by hour. The week and month views show daily totals. Choose a date in the calendar or use the arrows to browse earlier periods. **Today** returns to the current period.

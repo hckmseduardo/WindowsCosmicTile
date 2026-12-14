@@ -1,7 +1,7 @@
 mod appearance;
 mod chart;
 
-use chart::{ChartView, BUCKETS, CHART, DATE, DAY, MONTH, NEXT, PREVIOUS, TODAY, WEEK};
+use chart::{ChartView, BREAKDOWN, BUCKETS, CHART, DATE, DAY, MONTH, NEXT, PREVIOUS, TODAY, WEEK};
 
 use super::desktop::wide;
 use crate::reminders::{Countdown, Reminders};
@@ -22,7 +22,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT},
         HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{EnableWindow, VK_ESCAPE, VK_RETURN},
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN},
         WindowsAndMessaging::*,
     },
 };
@@ -122,7 +122,7 @@ impl Kind {
 
     fn controls(self) -> &'static [(i32, [i32; 4])] {
         match self {
-            Self::Statistics => chart::CONTROLS,
+            Self::Statistics => &[],
             Self::TimerSettings => &[
                 (HEADING, [66, 24, 222, 23]),
                 (DETAIL, [66, 50, 278, 29]),
@@ -173,6 +173,18 @@ impl Kind {
                 (SKIP_WATER, [324, 20, 62, 32]),
             ],
         }
+    }
+
+    fn control_ids(self) -> impl Iterator<Item = i32> {
+        let chart_controls = if self == Self::Statistics {
+            chart::CONTROLS
+        } else {
+            &[]
+        };
+        self.controls()
+            .iter()
+            .map(|&(id, _)| id)
+            .chain(chart_controls.iter().copied())
     }
 }
 
@@ -333,13 +345,18 @@ impl ReminderUi {
                     changed = true;
                 }
                 STATISTICS if !timer => {
+                    let monitor = MonitorFromWindow(source, MONITOR_DEFAULTTONEAREST);
                     if self.statistics.is_null() {
-                        let monitor = MonitorFromWindow(source, MONITOR_DEFAULTTONEAREST);
                         self.statistics = create(self.owner, Kind::Statistics, language, monitor);
                     }
                     if !self.statistics.is_null() {
-                        ShowWindow(self.statistics, SW_SHOWNORMAL);
+                        let opening = IsWindowVisible(self.statistics) == 0;
+                        chart::fit_monitor(self.statistics, monitor);
+                        ShowWindow(self.statistics, SW_SHOW);
                         SetForegroundWindow(self.statistics);
+                        if opening {
+                            SetFocus(GetDlgItem(self.statistics, DATE));
+                        }
                     }
                 }
                 SHOW_TIMER => self.show_timer(language),
@@ -356,7 +373,14 @@ impl ReminderUi {
                     .set_water_interval(self.water_interval(), self.now());
             }
         } else if source == self.statistics {
-            self.chart.command(source, command);
+            if command == CLOSE {
+                if IsWindowVisible(self.water_settings) != 0 {
+                    SetForegroundWindow(self.water_settings);
+                    SetFocus(GetDlgItem(self.water_settings, STATISTICS));
+                }
+            } else {
+                self.chart.command(source, command);
+            }
         } else if source == self.timer {
             match command {
                 TIMER_ACTION if self.timer_enabled => self.toggle_timer(),
@@ -420,15 +444,16 @@ impl ReminderUi {
         self.alert_monitor = null_mut();
         self.chart.invalidate();
         self.displayed_history = None;
-        for hwnd in [
-            self.timer,
-            self.timer_settings,
-            self.water_settings,
-            self.statistics,
-        ] {
+        for hwnd in [self.timer, self.timer_settings, self.water_settings] {
             if !hwnd.is_null() {
                 keep_on_screen(hwnd);
             }
+        }
+        if IsWindowVisible(self.statistics) != 0 {
+            chart::fit_monitor(
+                self.statistics,
+                MonitorFromWindow(self.statistics, MONITOR_DEFAULTTONEAREST),
+            );
         }
         self.update(language);
     }
@@ -671,6 +696,10 @@ unsafe fn cursor_monitor() -> HMONITOR {
 }
 
 unsafe fn work_area(monitor: HMONITOR) -> Option<RECT> {
+    monitor_info(monitor).map(|info| info.rcWork)
+}
+
+unsafe fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
     if monitor.is_null() {
         return None;
     }
@@ -678,7 +707,7 @@ unsafe fn work_area(monitor: HMONITOR) -> Option<RECT> {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    (GetMonitorInfoW(monitor, &mut information) != 0).then_some(information.rcWork)
+    (GetMonitorInfoW(monitor, &mut information) != 0).then_some(information)
 }
 
 unsafe fn bounds(hwnd: HWND) -> RECT {
@@ -744,7 +773,7 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
     if hwnd.is_null() {
         return hwnd;
     }
-    for &(id, _) in kind.controls() {
+    for id in kind.control_ids() {
         let (class, style) = match id {
             MINUTES | SERVING => (
                 windows_sys::core::w!("EDIT"),
@@ -763,7 +792,11 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 windows_sys::core::w!("BUTTON"),
                 WS_TABSTOP | (BS_RADIOBUTTON | BS_PUSHLIKE) as u32,
             ),
-            PREVIOUS | NEXT | TODAY | STATISTICS => (windows_sys::core::w!("BUTTON"), WS_TABSTOP),
+            PREVIOUS | NEXT | TODAY => (
+                windows_sys::core::w!("BUTTON"),
+                WS_TABSTOP | BS_OWNERDRAW as u32,
+            ),
+            STATISTICS => (windows_sys::core::w!("BUTTON"), WS_TABSTOP),
             CHART => (
                 windows_sys::core::w!("STATIC"),
                 windows_sys::Win32::System::SystemServices::SS_OWNERDRAW,
@@ -798,6 +831,12 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
     }
     if kind == Kind::WaterSettings {
         SendDlgItemMessageW(hwnd, SERVING, EM_SETLIMITTEXT, 4, 0);
+    }
+    if kind == Kind::Statistics {
+        chart::fit_monitor(hwnd, monitor);
+        appearance::layout(hwnd, kind, GetDpiForWindow(hwnd).max(96) as i32);
+        localize(hwnd, kind, language);
+        return hwnd;
     }
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
     let (width, height) = kind.size();
@@ -853,6 +892,7 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
             (NEXT, "Next"),
             (TODAY, "Today"),
             (CHART, "No drinks in this period"),
+            (BREAKDOWN, "Volume by interval"),
             (CLOSE, "Close"),
         ],
         Kind::TimerSettings => &[
@@ -974,10 +1014,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     }
                 }
                 ShowWindow(hwnd, SW_HIDE);
+                if kind == Kind::Statistics {
+                    post_command(hwnd, CLOSE);
+                }
             }
             0
         }
-        WM_NCHITTEST if !kind.alert() => {
+        WM_NCHITTEST if !kind.alert() && kind != Kind::Statistics => {
             let mut point = POINT {
                 x: l as i16 as i32,
                 y: (l >> 16) as i16 as i32,
@@ -992,6 +1035,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 }
             }
             HTCLIENT as isize
+        }
+        WM_SIZE if kind == Kind::Statistics => {
+            chart::layout(hwnd, GetDpiForWindow(hwnd) as i32);
+            0
+        }
+        WM_DPICHANGED if kind == Kind::Statistics => {
+            // The monitor rectangle already provides the full-screen size in physical pixels.
+            appearance::layout(hwnd, kind, (w & 0xffff) as i32);
+            0
         }
         WM_DPICHANGED => {
             let rectangle = &*(l as *const RECT);

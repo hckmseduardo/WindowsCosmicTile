@@ -16,21 +16,157 @@ pub(super) const TODAY: i32 = 366;
 pub(super) const PERIOD_TOTAL: i32 = 367;
 pub(super) const CHART: i32 = 368;
 pub(super) const BUCKETS: i32 = 369;
+pub(super) const BREAKDOWN: i32 = 370;
 
-pub(super) const CONTROLS: &[(i32, [i32; 4])] = &[
-    (HEADING, [66, 30, 344, 25]),
-    (CLOSE, [435, 23, 28, 28]),
-    (DAY, [16, 72, 146, 28]),
-    (WEEK, [167, 72, 146, 28]),
-    (MONTH, [318, 72, 146, 28]),
-    (PREVIOUS, [16, 109, 88, 27]),
-    (DATE, [110, 109, 150, 27]),
-    (NEXT, [266, 109, 96, 27]),
-    (TODAY, [368, 109, 96, 27]),
-    (PERIOD_TOTAL, [16, 150, 448, 22]),
-    (CHART, [16, 175, 448, 128]),
-    (BUCKETS, [16, 314, 448, 86]),
+pub(super) const CONTROLS: &[i32] = &[
+    HEADING,
+    DAY,
+    WEEK,
+    MONTH,
+    PREVIOUS,
+    DATE,
+    NEXT,
+    TODAY,
+    PERIOD_TOTAL,
+    CHART,
+    BREAKDOWN,
+    BUCKETS,
+    CLOSE,
 ];
+
+pub(super) const SURFACE: u32 = 0x101a2c;
+const TOP: u32 = 0x172941;
+const EDGE: u32 = 0x354964;
+const AXIS: u32 = 0xb9cada;
+const GRID: u32 = 0x31405a;
+const PALETTE: [(u32, u32); 4] = [
+    (0x5bdcfb, 0x216b98),
+    (0x51e7bb, 0x1b796c),
+    (0x75a8ff, 0x344d9a),
+    (0xbe99ff, 0x6144a1),
+];
+
+pub(super) unsafe fn fit_monitor(hwnd: HWND, monitor: HMONITOR) {
+    if let Some(info) = monitor_info(monitor) {
+        let area = info.rcMonitor;
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            area.left,
+            area.top,
+            area.right - area.left,
+            area.bottom - area.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+pub(super) unsafe fn layout(hwnd: HWND, dpi: i32) {
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    if client.right <= 0 || client.bottom <= 0 {
+        return;
+    }
+    let s = |value| scale(value, dpi);
+    let move_control = |id, x, y, width: i32, height: i32| {
+        MoveWindow(GetDlgItem(hwnd, id), x, y, width.max(1), height.max(1), 1);
+    };
+    let margin = (client.right / 26).clamp(s(12), s(42));
+    let top = s(22);
+    let right = client.right - margin;
+    let width = right - margin;
+    let close_width = s(92);
+    move_control(HEADING, margin + s(50), top, width - s(154), s(42));
+    move_control(CLOSE, right - close_width, top + s(4), close_width, s(34));
+
+    let controls_y = top + s(56);
+    let compact = width < s(718);
+    let segments = (width / if compact { 1 } else { 2 }).min(s(268));
+    let tab_width = (segments - s(12)) / 3;
+    for (index, id) in [DAY, WEEK, MONTH].into_iter().enumerate() {
+        move_control(
+            id,
+            margin + index as i32 * (tab_width + s(6)),
+            controls_y,
+            tab_width,
+            s(34),
+        );
+    }
+
+    let date_width = width.min(s(424));
+    let date_y = controls_y + if compact { s(42) } else { 0 };
+    let mut x = if compact { margin } else { right - date_width };
+    let control_width = date_width - s(6) * 3;
+    for (id, share) in [(PREVIOUS, 22), (DATE, 35), (NEXT, 20), (TODAY, 23)] {
+        let width = control_width * share / 100;
+        move_control(id, x, date_y, width, s(34));
+        x += width + s(6);
+    }
+
+    let summary_y = date_y + s(48);
+    move_control(PERIOD_TOTAL, margin, summary_y, width, s(36));
+    let chart_y = summary_y + s(42);
+    let sidebar = width >= s(850);
+    let gap = s(16);
+    let sidebar_width = s(220);
+    let plot_width = if sidebar {
+        width - sidebar_width - gap
+    } else {
+        width
+    };
+    let bottom = client.bottom - margin;
+    let available = bottom - chart_y;
+    let plot_height = if sidebar {
+        available
+    } else {
+        available - (available / 4).clamp(s(60), s(136))
+    };
+    move_control(CHART, margin, chart_y, plot_width, plot_height);
+    let (list_x, list_y, list_width) = if sidebar {
+        (right - sidebar_width, chart_y, sidebar_width)
+    } else {
+        (margin, chart_y + plot_height + s(6), width)
+    };
+    move_control(BREAKDOWN, list_x, list_y, list_width, s(24));
+    move_control(
+        BUCKETS,
+        list_x,
+        list_y + s(24),
+        list_width,
+        bottom - list_y - s(24),
+    );
+    InvalidateRect(hwnd, null(), 0);
+}
+
+pub(super) unsafe fn gradient(dc: HDC, area: RECT, top: u32, bottom: u32) {
+    let vertex = |x, y, rgb| TRIVERTEX {
+        x,
+        y,
+        Red: ((rgb >> 16) as u16 & 0xff) << 8,
+        Green: ((rgb >> 8) as u16 & 0xff) << 8,
+        Blue: (rgb as u16 & 0xff) << 8,
+        Alpha: 0,
+    };
+    let corners = [
+        vertex(area.left, area.top, top),
+        vertex(area.right, area.bottom, bottom),
+    ];
+    let rectangle = GRADIENT_RECT {
+        UpperLeft: 0,
+        LowerRight: 1,
+    };
+    if GdiGradientFill(
+        dc,
+        corners.as_ptr(),
+        2,
+        &rectangle as *const _ as *const _,
+        1,
+        GRADIENT_FILL_RECT_V,
+    ) == 0
+    {
+        appearance::fill(dc, &area, top);
+    }
+}
 
 pub(super) unsafe fn init_date_control() {
     InitCommonControlsEx(&INITCOMMONCONTROLSEX {
@@ -226,18 +362,27 @@ pub(super) unsafe fn paint(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
     let dc = draw.hDC;
     let area = draw.rcItem;
     let dpi = GetDpiForWindow(hwnd) as i32;
+    let s = |value| scale(value, dpi);
+    appearance::fill(dc, &area, SURFACE);
+    appearance::bordered(dc, area, s(16), EDGE, SURFACE);
+
     let list = GetDlgItem(hwnd, BUCKETS);
     let count = SendMessageW(list, LB_GETCOUNT, 0, 0).clamp(0, 31) as usize;
-    appearance::fill(dc, &area, 0x0e151e);
     if count == 0 {
         return;
     }
     let values: Vec<_> = (0..count)
         .map(|i| SendMessageW(list, LB_GETITEMDATA, i, 0).max(0) as u64)
         .collect();
-    let max = *values.iter().max().unwrap();
+    let peak = values.iter().copied().max().unwrap_or(0);
+    let interval = if peak < 100 {
+        25
+    } else {
+        peak.div_ceil(400) * 100
+    };
+    let ceiling = interval * 4;
     let old = SelectObject(dc, GetWindowLongPtrW(hwnd, FONT_SLOT) as HFONT);
-    SetTextColor(dc, appearance::color(0xb7c7d7));
+    SetTextColor(dc, appearance::color(AXIS));
     SetBkMode(dc, TRANSPARENT as i32);
     let caption = |value: &str, mut rect: RECT, align| {
         DrawTextW(
@@ -248,91 +393,152 @@ pub(super) unsafe fn paint(hwnd: HWND, draw: &DRAWITEMSTRUCT) {
             DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | align,
         );
     };
-    let height = area.bottom - scale(36, dpi);
-    let bottom = area.bottom - scale(23, dpi);
     let mut measure = RECT::default();
     DrawTextW(
         dc,
-        wide(&format!("{max} mL")).as_ptr(),
+        wide(&format!("{ceiling} mL")).as_ptr(),
         -1,
         &mut measure,
-        DT_CALCRECT | DT_SINGLELINE,
+        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
     );
-    let left = measure.right + scale(12, dpi);
-    let width = area.right - left - scale(10, dpi);
-    for ml in [0, max.div_ceil(2), max] {
-        let y = bottom - (ml as f64 / max.max(1) as f64 * f64::from(height)).round() as i32;
-        appearance::fill(
+    let left = area.left + measure.right + s(30);
+    let right = area.right - s(20);
+    let top = area.top + s(22);
+    let bottom = area.bottom - s(33);
+    let height = bottom - top;
+    let width = right - left;
+    if height > 0 && width > 0 {
+        gradient(
             dc,
-            &RECT {
-                left,
-                top: y,
-                right: left + width,
-                bottom: y + 1,
-            },
-            0x344554,
-        );
-        caption(
-            &format!("{ml} mL"),
             RECT {
-                left: 0,
-                right: left - scale(4, dpi),
-                top: y - scale(10, dpi),
-                bottom: y + scale(10, dpi),
+                left,
+                top,
+                right,
+                bottom,
             },
-            DT_RIGHT,
+            TOP,
+            SURFACE,
         );
-        if max == 0 {
-            break;
-        }
-    }
-    let step = match count {
-        7 => 1,
-        24 => 4,
-        _ => 5,
-    };
-    for (i, ml) in values.iter().enumerate() {
-        let x = left + width * i as i32 / count as i32;
-        let next = left + width * (i + 1) as i32 / count as i32;
-        if *ml > 0 {
-            let h = (*ml as f64 / max as f64 * f64::from(height)).round() as i32;
+        for step in 0..=4 {
+            let y = bottom - height * step / 4;
             appearance::fill(
                 dc,
                 &RECT {
-                    left: x + scale(1, dpi),
-                    right: next - scale(1, dpi),
-                    top: bottom - h.max(1),
-                    bottom,
+                    left,
+                    top: y,
+                    right,
+                    bottom: y + 1,
                 },
-                0x97b7ff,
+                GRID,
             );
-        }
-        if i % step == 0 {
-            let length = SendMessageW(list, LB_GETTEXTLEN, i, 0);
-            if length <= 0 {
-                continue;
-            }
-            let mut row = vec![0u16; length as usize + 1];
-            SendMessageW(list, LB_GETTEXT, i, row.as_mut_ptr() as isize);
-            let row = String::from_utf16_lossy(&row[..length as usize]);
-            let label = row.split_whitespace().next().unwrap_or("");
-            let middle = ((x + next) / 2).min(area.right - scale(20, dpi));
             caption(
-                label,
+                &format!("{} mL", interval * step as u64),
                 RECT {
-                    left: middle - scale(23, dpi),
-                    right: middle + scale(23, dpi),
-                    top: bottom + 1,
-                    bottom: area.bottom,
+                    left: area.left + s(8),
+                    right: left - s(10),
+                    top: y - s(10),
+                    bottom: y + s(10),
                 },
-                DT_CENTER,
+                DT_RIGHT,
             );
         }
-    }
-    if max == 0 {
-        caption(&text(hwnd, CHART), area, DT_CENTER);
+
+        let default_stride = match count {
+            7 => 1,
+            24 => 4,
+            _ => 5,
+        };
+        let stride = default_stride.max((s(46) as usize * count).div_ceil(width as usize));
+        for (i, &ml) in values.iter().enumerate() {
+            let x = left + width * i as i32 / count as i32;
+            let next = left + width * (i + 1) as i32 / count as i32;
+            let center = (x + next) / 2;
+            if ml > 0 {
+                let bar_width = ((next - x) * 7 / 10).clamp(1, s(88));
+                let bar_height = (ml * height as u64).div_ceil(ceiling) as i32;
+                let bar = RECT {
+                    left: center - bar_width / 2,
+                    right: center - bar_width / 2 + bar_width,
+                    top: bottom - bar_height,
+                    bottom,
+                };
+                let (light, dark) = PALETTE[i * PALETTE.len() / count];
+                paint_bar(dc, bar, s(6), light, dark);
+            }
+            if i % stride == 0 {
+                let length = SendMessageW(list, LB_GETTEXTLEN, i, 0);
+                if length <= 0 {
+                    continue;
+                }
+                let mut row = vec![0u16; length as usize + 1];
+                SendMessageW(list, LB_GETTEXT, i, row.as_mut_ptr() as isize);
+                let row = String::from_utf16_lossy(&row[..length as usize]);
+                let label = row.split_whitespace().next().unwrap_or("");
+                caption(
+                    label,
+                    RECT {
+                        left: center - s(23),
+                        right: center + s(23),
+                        top: bottom + s(3),
+                        bottom: area.bottom - s(4),
+                    },
+                    DT_CENTER,
+                );
+            }
+        }
+        if peak == 0 {
+            let message = text(hwnd, CHART);
+            let mut label = RECT::default();
+            DrawTextW(
+                dc,
+                wide(&message).as_ptr(),
+                -1,
+                &mut label,
+                DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            let center_x = (left + right) / 2;
+            let center_y = (top + bottom) / 2;
+            let half_width = (label.right / 2 + s(14)).min(width / 2);
+            let chip = RECT {
+                left: center_x - half_width,
+                right: center_x + half_width,
+                top: center_y - s(17),
+                bottom: center_y + s(17),
+            };
+            appearance::bordered(dc, chip, s(12), EDGE, SURFACE);
+            caption(&message, chip, DT_CENTER);
+        }
     }
     SelectObject(dc, old);
+}
+
+unsafe fn paint_bar(dc: HDC, area: RECT, radius: i32, light: u32, dark: u32) {
+    let diameter = (radius * 2)
+        .min(area.right - area.left)
+        .min(area.bottom - area.top);
+    if diameter < 2 {
+        appearance::fill(dc, &area, light);
+        return;
+    }
+    let saved = SaveDC(dc);
+    if saved == 0 {
+        gradient(dc, area, light, dark);
+        return;
+    }
+    let clip = CreateRoundRectRgn(
+        area.left,
+        area.top,
+        area.right,
+        area.bottom,
+        diameter,
+        diameter,
+    );
+    if !clip.is_null() {
+        ExtSelectClipRgn(dc, clip, RGN_AND);
+        DeleteObject(clip);
+    }
+    gradient(dc, area, light, dark);
+    RestoreDC(dc, saved);
 }
 
 #[cfg(test)]
@@ -341,6 +547,46 @@ mod tests {
     use crate::reminders::Drink;
     use chrono::TimeZone;
     use std::rc::Rc;
+
+    #[test]
+    fn statistics_fills_the_monitor_and_keeps_breakdown_visible() {
+        unsafe {
+            let _ui = ReminderUi::new(null_mut());
+            let monitor = cursor_monitor();
+            let hwnd = create(null_mut(), Kind::Statistics, Language::English, monitor);
+            assert!(!hwnd.is_null());
+            let screen = monitor_info(monitor).unwrap().rcMonitor;
+            let window = bounds(hwnd);
+            assert_eq!(
+                [window.left, window.top, window.right, window.bottom],
+                [screen.left, screen.top, screen.right, screen.bottom]
+            );
+
+            let dpi = GetDpiForWindow(hwnd) as i32;
+            for (width, height, side_by_side) in [(1200, 760, true), (560, 760, false)] {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    scale(width, dpi),
+                    scale(height, dpi),
+                    SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+                let window = bounds(hwnd);
+                let plot = bounds(GetDlgItem(hwnd, CHART));
+                let list = bounds(GetDlgItem(hwnd, BUCKETS));
+                assert!(plot.bottom - plot.top > scale(height / 2, dpi));
+                assert!(list.right <= window.right && list.bottom <= window.bottom);
+                if side_by_side {
+                    assert!(list.left > plot.right);
+                } else {
+                    assert!(list.top > plot.bottom);
+                }
+            }
+            DestroyWindow(hwnd);
+        }
+    }
 
     #[test]
     fn calendar_selection_loads_saved_drinks_and_refreshes_without_losing_the_month() {

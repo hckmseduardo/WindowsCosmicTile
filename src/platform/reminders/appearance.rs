@@ -38,7 +38,14 @@ fn colors(kind: Kind, visual: isize) -> Colors {
             tint: 0x313c59,
             pressed: 0x404e71,
         },
-        Kind::WaterSettings | Kind::Statistics => Colors {
+        Kind::Statistics => Colors {
+            surface: chart::SURFACE,
+            edge: 0x38526d,
+            accent: CYAN,
+            tint: 0x203651,
+            pressed: 0x2c4866,
+        },
+        Kind::WaterSettings => Colors {
             surface: PANEL,
             edge: LINE,
             accent: BLUE,
@@ -96,7 +103,7 @@ pub(super) unsafe fn fill(dc: HDC, area: &RECT, rgb: u32) {
     FillRect(dc, area, GetStockObject(DC_BRUSH) as HBRUSH);
 }
 
-unsafe fn rounded(dc: HDC, area: RECT, radius: i32, rgb: u32) {
+pub(super) unsafe fn rounded(dc: HDC, area: RECT, radius: i32, rgb: u32) {
     let pen = SelectObject(dc, GetStockObject(NULL_PEN));
     let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
     SetDCBrushColor(dc, color(rgb));
@@ -113,7 +120,7 @@ unsafe fn rounded(dc: HDC, area: RECT, radius: i32, rgb: u32) {
     SelectObject(dc, pen);
 }
 
-unsafe fn bordered(dc: HDC, area: RECT, radius: i32, edge: u32, surface: u32) {
+pub(super) unsafe fn bordered(dc: HDC, area: RECT, radius: i32, edge: u32, surface: u32) {
     rounded(dc, area, radius, edge);
     rounded(dc, inset(area, 1), (radius - 1).max(1), surface);
 }
@@ -141,6 +148,7 @@ pub(super) unsafe fn layout(hwnd: HWND, kind: Kind, dpi: i32) {
     let (font_size, title_size) = match kind {
         Kind::Timer => (12, 53),
         Kind::TimerAlert | Kind::WaterAlert => (12, 14),
+        Kind::Statistics => (15, 25),
         _ => (13, 16),
     };
     let regular = font(scale(font_size, dpi), FW_NORMAL);
@@ -155,19 +163,26 @@ pub(super) unsafe fn layout(hwnd: HWND, kind: Kind, dpi: i32) {
             scale(height, dpi),
             1,
         );
-        let selected = if matches!(id, CLOCK | STATISTICS) || (id == HEADING && kind != Kind::Timer)
+    }
+    for id in kind.control_ids() {
+        let selected = if matches!(id, CLOCK | STATISTICS | chart::PERIOD_TOTAL)
+            || (id == HEADING && kind != Kind::Timer)
         {
             heading
         } else {
             regular
         };
-        SendMessageW(control, WM_SETFONT, selected as usize, 1);
+        SendMessageW(GetDlgItem(hwnd, id), WM_SETFONT, selected as usize, 1);
     }
     for (slot, replacement) in [(FONT_SLOT, regular), (HEADING_FONT_SLOT, heading)] {
         let old = SetWindowLongPtrW(hwnd, slot, replacement as isize);
         if old != 0 {
             DeleteObject(old as HGDIOBJ);
         }
+    }
+    if kind == Kind::Statistics {
+        chart::layout(hwnd, dpi);
+        return;
     }
     let (width, height) = kind.size();
     let corner = scale(if kind.alert() { 20 } else { 26 }, dpi);
@@ -195,6 +210,18 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
     let colors = colors(kind, visual);
     let mut paint = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut paint);
+    if kind == Kind::Statistics {
+        let mut area = RECT::default();
+        GetClientRect(hwnd, &mut area);
+        fill(dc, &area, colors.surface);
+        let margin = (area.right / 26).clamp(scale(12, dpi), scale(42, dpi));
+        let mut icon = rect(dpi, 0, 22, 42, 42);
+        OffsetRect(&mut icon, margin, 0);
+        rounded(dc, icon, scale(12, dpi), colors.tint);
+        draw_icon(dc, centered_icon(icon, dpi, 25), colors.accent, Icon::Water);
+        EndPaint(hwnd, &paint);
+        return;
+    }
     let (width, height) = kind.size();
     let area = rect(dpi, 0, 0, width, height);
     let radius = scale(if kind.alert() { 10 } else { 13 }, dpi);
@@ -263,6 +290,8 @@ pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) ->
     let foreground = match id {
         CLOCK => colors.accent,
         HEADING if kind.alert() => colors.accent,
+        chart::PERIOD_TOTAL => colors.accent,
+        BREAKDOWN => MUTED,
         DETAIL if kind.alert() => 0xd2dce8,
         STATUS if visual == FINISHED || (kind == Kind::WaterSettings && visual == ON) => {
             colors.accent
@@ -302,6 +331,21 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
             };
             bordered(dc, area, scale(12, dpi), edge, surface);
             rounded(dc, rect(dpi, x, 4, 15, 15), scale(8, dpi), knob);
+        }
+        CLOSE if kind == Kind::Statistics => {
+            let surface = if pressed { colors.pressed } else { colors.tint };
+            bordered(dc, area, radius, colors.edge, surface);
+            let label = wide(&text(hwnd, id));
+            let mut label_area = area;
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, color(TEXT));
+            DrawTextW(
+                dc,
+                label.as_ptr(),
+                -1,
+                &mut label_area,
+                DT_VCENTER | DT_SINGLELINE | DT_CENTER | DT_NOPREFIX,
+            );
         }
         CLOSE | MINUS | PLUS => {
             if pressed {
@@ -346,6 +390,11 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
                     let icon =
                         (kind == Kind::WaterAlert && id == DISMISS_ALERT).then_some(Icon::Check);
                     (colors.accent, icon)
+                }
+                PREVIOUS | NEXT | TODAY => {
+                    let surface = if pressed { colors.pressed } else { colors.tint };
+                    bordered(dc, area, radius, colors.edge, surface);
+                    (if disabled { MUTED } else { TEXT }, None)
                 }
                 _ => {
                     if pressed {
@@ -398,8 +447,8 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
 
 fn centered_icon(area: RECT, dpi: i32, size: i32) -> RECT {
     let size = scale(size, dpi);
-    let x = (area.right - area.left - size) / 2;
-    let y = (area.bottom - area.top - size) / 2;
+    let x = area.left + (area.right - area.left - size) / 2;
+    let y = area.top + (area.bottom - area.top - size) / 2;
     RECT {
         left: x,
         top: y,

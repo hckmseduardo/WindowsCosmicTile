@@ -287,6 +287,8 @@ impl Language {
             (Self::French, "Volume per drink (mL)") => "Volume par prise (mL)",
             (Self::Portuguese, "Hydration statistics") => "Estatísticas de hidratação",
             (Self::French, "Hydration statistics") => "Statistiques d’hydratation",
+            (Self::Portuguese, "Volume by interval") => "Volume por intervalo",
+            (Self::French, "Volume by interval") => "Volume par intervalle",
             (Self::Portuguese, "Day") => "Dia",
             (Self::French, "Day") => "Jour",
             (Self::Portuguese, "Week") => "Semana",

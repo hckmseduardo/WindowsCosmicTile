@@ -335,6 +335,14 @@ impl Language {
             (Self::French, "One serving") => "Une portion",
             (Self::French, "I drank") => "J’ai bu",
             (Self::Portuguese, "I drank") => "Já bebi",
+            (Self::French, "Nice work!") => "Bravo !",
+            (Self::Portuguese, "Nice work!") => "Parabéns!",
+            (Self::French, "You’ve had {total} mL of water today.") => {
+                "Vous avez bu {total} mL d’eau aujourd’hui."
+            }
+            (Self::Portuguese, "You’ve had {total} mL of water today.") => {
+                "Você já bebeu {total} mL de água hoje."
+            }
             (Self::French, "Developer cleanup") => "Nettoyage développeur",
             (Self::Portuguese, "Developer cleanup") => "Limpeza do desenvolvedor",
             (Self::French, "Temporary files (7+ days)") => "Fichiers temporaires (7 jours et +)",

@@ -34,17 +34,16 @@ thread_local! {
     static TICKS: Cell<u32> = const { Cell::new(0) };
 }
 fn with_state(operation: impl FnOnce(&mut Manager)) {
-    let completed = STATE.with(|state| {
-        let mut borrow = state.try_borrow_mut().ok()?;
-        let manager = borrow.as_mut()?;
+    STATE.with(|state| {
+        let Ok(mut borrow) = state.try_borrow_mut() else {
+            return;
+        };
+        let Some(manager) = borrow.as_mut() else {
+            return;
+        };
         operation(manager);
-        Some((manager.hwnd, manager.save_changed_reminders()))
+        manager.save_changed_reminders();
     });
-    if let Some((owner, links)) = completed {
-        for url in links {
-            unsafe { open_web_page(owner, &url) };
-        }
-    }
 }
 unsafe fn tray(manager: &Manager, operation: u32) {
     let mut data: NOTIFYICONDATAW = zeroed();
@@ -653,6 +652,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         TRAY => {
             if matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
                 with_state(|s| show_menu(s));
+            }
+            0
+        }
+        REMINDER_COMMAND if w as i32 == reminders::OPEN_LINK => {
+            let source = l as HWND;
+            let mut url = None;
+            with_state(|s| url = s.reminders.completion_url(source));
+            if let Some(url) = url {
+                open_web_page(source, &url);
             }
             0
         }

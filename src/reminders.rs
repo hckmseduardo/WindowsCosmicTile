@@ -92,7 +92,7 @@ impl Reminders {
         legacy_timer_minutes: Option<u32>,
         water_interval: Option<Duration>,
         now: SystemTime,
-    ) -> Vec<String> {
+    ) {
         let legacy = std::mem::take(&mut self.legacy_timer);
         if let Some(minutes) = legacy_timer_minutes.filter(|_| self.timers.is_empty()) {
             let mut timer = ReminderTimer::new(1, minutes);
@@ -107,7 +107,7 @@ impl Reminders {
         self.set_water_interval(water_interval, now);
         self.water_due = water_interval
             .map(|interval| self.water_due.unwrap_or(now + interval).min(now + interval));
-        self.update(now)
+        self.update(now);
     }
 
     pub fn set_water_interval(&mut self, interval: Option<Duration>, now: SystemTime) {
@@ -118,14 +118,9 @@ impl Reminders {
         }
     }
 
-    pub fn update(&mut self, now: SystemTime) -> Vec<String> {
-        let mut links = Vec::new();
+    pub fn update(&mut self, now: SystemTime) {
         for timer in &mut self.timers {
-            if timer.finish_if_due(now) {
-                if let Some(url) = web_url(&timer.link) {
-                    links.push(url);
-                }
-            }
+            timer.finish_if_due(now);
         }
         if let (Some(due), Some(interval)) = (self.water_due, self.water_interval) {
             if now >= due {
@@ -138,7 +133,6 @@ impl Reminders {
                 self.water_due = Some(now + (interval - remainder));
             }
         }
-        links
     }
 
     pub fn respond_to_water(&mut self, drank: bool, at: SystemTime) {
@@ -169,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn timers_finish_independently_and_open_each_link_once() {
+    fn timers_finish_independently_and_offer_their_own_links() {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let minute = Duration::from_secs(60);
         let mut state = Reminders::default();
@@ -187,7 +181,13 @@ mod tests {
         }
         state.timers[1].toggle(start + minute / 4);
 
-        assert_eq!(state.update(start + minute), [links[0]]);
+        assert!(state
+            .timers
+            .iter()
+            .all(|timer| timer.completion_url().is_none()));
+        state.update(start + minute);
+        assert_eq!(state.timers[0].completion_url().as_deref(), Some(links[0]));
+        assert!(state.timers[1].completion_url().is_none());
         assert!(!state.timers[0].hidden && state.timers[1].hidden && state.timers[2].hidden);
         assert_eq!(state.timers[0].countdown, Countdown::Finished);
         assert_eq!(state.timers[1].countdown, Countdown::Paused(minute * 7 / 4));
@@ -195,23 +195,29 @@ mod tests {
         state.timers[0].hidden = true;
         let later = start + minute * 10;
         let mut state = reopen(&state);
-        assert!(state.restore(None, None, later).is_empty());
+        state.restore(None, None, later);
         assert!(state.timers[0].hidden && state.timers[1].hidden && !state.timers[2].hidden);
         assert_eq!(state.timers[2].countdown, Countdown::Finished);
+        assert!(state.timers[2].completion_url().is_none());
         assert_eq!(state.timers[1].remaining(later), minute * 7 / 4);
         state.timers[1].toggle(later);
-        assert_eq!(state.update(later + minute * 7 / 4), [links[1]]);
-        assert!(state.update(later + minute * 3).is_empty());
+        state.update(later + minute * 7 / 4);
+        assert_eq!(state.timers[1].completion_url().as_deref(), Some(links[1]));
 
         state.timers[0].toggle(later + minute * 3);
         state.timers[1].reset();
-        assert_eq!(state.update(later + minute * 4), [links[0]]);
+        assert!(state
+            .timers
+            .iter()
+            .all(|timer| timer.completion_url().is_none()));
+        state.update(later + minute * 4);
+        assert_eq!(state.timers[0].completion_url().as_deref(), Some(links[0]));
         assert_eq!(state.timers[1].countdown, Countdown::Idle);
         assert_eq!(state.timers[1].link, links[1]);
     }
 
     #[test]
-    fn relaunch_opens_an_overdue_link_once_and_preserves_the_water_schedule() {
+    fn relaunch_shows_an_overdue_timer_with_its_link_and_preserves_the_water_schedule() {
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let minute = Duration::from_secs(60);
         let mut state = Reminders::default();
@@ -223,7 +229,7 @@ mod tests {
         let mut state = reopen(&state);
 
         let later = start + Duration::from_secs(90);
-        assert!(state.restore(None, Some(minute), later).is_empty());
+        state.restore(None, Some(minute), later);
         assert_eq!(state.timers[0].remaining(later), minute / 2);
         assert!(state.timers[0].hidden && state.water_alert);
         assert_eq!(state.last_water_notification, Some(later));
@@ -232,15 +238,20 @@ mod tests {
 
         let overdue = later + minute * 100;
         let mut state = reopen(&state);
-        assert_eq!(
-            state.restore(None, Some(minute), overdue),
-            ["https://example.org/"]
-        );
+        state.restore(None, Some(minute), overdue);
         assert!(!state.timers[0].hidden && state.water_alert);
         assert_eq!(state.timers[0].countdown, Countdown::Finished);
+        assert_eq!(
+            state.timers[0].completion_url().as_deref(),
+            Some("https://example.org/")
+        );
         assert_eq!(state.water_remaining(overdue), Some(minute / 2));
         let mut state = reopen(&state);
-        assert!(state.restore(None, Some(minute), overdue).is_empty());
+        state.restore(None, Some(minute), overdue);
+        assert_eq!(
+            state.timers[0].completion_url().as_deref(),
+            Some("https://example.org/")
+        );
         state.set_water_interval(None, overdue);
         assert!(state.water_due.is_none() && !state.water_alert);
     }
@@ -250,7 +261,7 @@ mod tests {
         let json = r#"{"countdown":{"Running":{"secs_since_epoch":220,"nanos_since_epoch":0}},"timer_length":{"secs":120,"nanos":0},"timer_hidden":true,"timer_alert":false}"#;
         let mut state: Reminders = serde_json::from_str(json).unwrap();
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(200);
-        assert!(state.restore(Some(4), None, now).is_empty());
+        state.restore(Some(4), None, now);
         assert_eq!(state.timers.len(), 1);
         assert_eq!(state.timers[0].minutes, 4);
         assert_eq!(state.timers[0].remaining(now), Duration::from_secs(20));

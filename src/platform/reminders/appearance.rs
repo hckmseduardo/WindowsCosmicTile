@@ -376,7 +376,7 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
                     bordered(dc, area, radius, edge, surface);
                     (foreground, Some(action_icon(visual)))
                 }
-                DISMISS_ALERT | SKIP_WATER => {
+                DISMISS_ALERT | SKIP_WATER | OPEN_LINK => {
                     let surface = if pressed { colors.pressed } else { colors.tint };
                     bordered(dc, area, radius, colors.edge, surface);
                     let icon =

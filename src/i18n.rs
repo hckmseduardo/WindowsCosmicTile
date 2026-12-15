@@ -229,6 +229,8 @@ impl Language {
             (Self::Portuguese, "Remove timer") => "Remover",
             (Self::French, "URL when finished") => "URL à ouvrir à la fin",
             (Self::Portuguese, "URL when finished") => "URL ao terminar",
+            (Self::French, "Open link") => "Ouvrir le lien",
+            (Self::Portuguese, "Open link") => "Abrir link",
             (Self::French, "Use current page") => "Utiliser la page active",
             (Self::Portuguese, "Use current page") => "Usar página atual",
             (Self::French, "Reading browser page…") => "Lecture de la page…",

@@ -75,13 +75,19 @@ impl ReminderTimer {
         self.length = Duration::ZERO;
     }
 
-    pub fn finish_if_due(&mut self, now: SystemTime) -> bool {
+    pub fn finish_if_due(&mut self, now: SystemTime) {
         if matches!(self.countdown, Countdown::Running(end) if now >= end) {
             self.countdown = Countdown::Finished;
             self.hidden = false;
-            return true;
         }
-        false
+    }
+
+    pub fn completion_url(&self) -> Option<String> {
+        if self.countdown == Countdown::Finished {
+            web_url(&self.link)
+        } else {
+            None
+        }
     }
 }
 

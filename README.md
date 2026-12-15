@@ -118,11 +118,11 @@ Owned windows and the standard Win32 dialog class `#32770` are excluded, alongsi
 
 Open **Timers → New timer** from the tray for each countdown you need. Set its duration in minutes and start it on the floating card. Drag the card by its header, pause or reset it, or hide it while it counts down. An orange card appears when time runs out. Select a timer in the **Timers** list to show or remove it.
 
-Use **URL when finished** to open an optional HTTP or HTTPS link in your default browser. Switch to the browser tab first, then click **Use current page** on the timer card. Page capture depends on the browser. You can also paste the URL.
+In **URL when finished**, paste an optional HTTP or HTTPS link, or switch to your browser tab and click **Use current page** on the timer card. Page capture depends on the browser. When the timer finishes, click **Open link** on its card to open the page in your default browser.
 
 Set how often the blue **Water reminder** appears. Choose **I drank** to log the time and the configured serving (initially 250 mL), or **Skip** to dismiss it. Both keep the next reminder on schedule. **Water reminder → Hydration statistics** shows the timestamp and volume of each confirmed drink, with totals for today, the last seven calendar days, and all time. Use the chart to view a day by hour, a Monday–Sunday week by day, or a calendar month by day. Use the calendar or the previous and next buttons to browse past periods. The log is stored on this computer.
 
-Running timers count the time spent away when you reopen CosmicTile after quitting or rebooting. Paused timers stay paused. If a timer ended while the app was closed, its card appears and its link opens when the app reopens. Missed water reminders produce one alert, and the next one keeps its original schedule.
+Running timers count the time spent away when you reopen CosmicTile after quitting or rebooting. Paused timers stay paused. If a timer ended while the app was closed, its card appears on relaunch with **Open link** if a valid URL was saved. Missed water reminders produce one alert, and the next one keeps its original schedule.
 
 ### Developer cleanup
 

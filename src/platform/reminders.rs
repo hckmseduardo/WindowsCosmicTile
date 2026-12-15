@@ -50,6 +50,7 @@ const REMOVE_TIMER: i32 = 214;
 const TIMER_LIST: i32 = 215;
 const LINK: i32 = 216;
 const CAPTURE_LINK: i32 = 217;
+pub(super) const OPEN_LINK: i32 = 218;
 const LINK_LABEL: i32 = 311;
 const LINK_STATUS: i32 = 312;
 const SERVING_LABEL: i32 = 307;
@@ -158,7 +159,8 @@ impl Kind {
             Self::Timer => &[
                 (HEADING, [51, 11, 310, 19]),
                 (CLOCK, [16, 44, 372, 59]),
-                (STATUS, [16, 124, 278, 24]),
+                (STATUS, [16, 124, 158, 24]),
+                (OPEN_LINK, [180, 122, 134, 28]),
                 (TIMER_ACTION, [324, 122, 30, 28]),
                 (RESET, [358, 122, 30, 28]),
                 (MINUTES_LABEL, [16, 161, 200, 20]),
@@ -208,7 +210,6 @@ pub struct ReminderUi {
     timers: HashMap<u64, TimerWindow>,
     displayed_timer_ids: Vec<u64>,
     browser_target: Option<BrowserTarget>,
-    completed_links: Vec<String>,
     water_alert: HWND,
     alert_monitor: HMONITOR,
     pub(super) state: Reminders,
@@ -240,7 +241,6 @@ impl ReminderUi {
             timers: HashMap::new(),
             displayed_timer_ids: Vec::new(),
             browser_target: None,
-            completed_links: Vec::new(),
             water_alert: null_mut(),
             alert_monitor: null_mut(),
             state: Reminders::default(),
@@ -256,8 +256,7 @@ impl ReminderUi {
         let legacy = self
             .legacy_timer_enabled
             .then_some(self.legacy_timer_minutes);
-        self.completed_links = self
-            .state
+        self.state
             .restore(legacy, self.water_interval(), self.now());
         self.remember_foreground(GetForegroundWindow());
         self.update(language);
@@ -269,8 +268,16 @@ impl ReminderUi {
             .map_or(fallback, |n| n.clamp(1, 999) as u32)
     }
 
-    pub fn take_completed_links(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.completed_links)
+    pub fn completion_url(&self, source: HWND) -> Option<String> {
+        let (&id, _) = self
+            .timers
+            .iter()
+            .find(|(_, window)| window.hwnd == source)?;
+        self.state
+            .timers
+            .iter()
+            .find(|timer| timer.id == id)?
+            .completion_url()
     }
 
     pub unsafe fn remember_foreground(&mut self, hwnd: HWND) {
@@ -523,7 +530,7 @@ impl ReminderUi {
                     id @ (MINUTES | SERVING | LINK) => post_command(hwnd, id),
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE
                     | TOGGLE | MINUS | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK
-                    | MONTH | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK => {
+                    | MONTH | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK | OPEN_LINK => {
                         PostMessageW(message.hwnd, BM_CLICK, 0, 0);
                     }
                     _ => return false,
@@ -562,7 +569,7 @@ impl ReminderUi {
     pub unsafe fn update(&mut self, language: Language) {
         let now = self.now();
         self.poll_browser_capture(language);
-        self.completed_links.extend(self.state.update(now));
+        self.state.update(now);
         if !self.timer_settings.is_null()
             && (self.displayed_timer_ids.len() != self.state.timers.len()
                 || self.displayed_timer_ids.iter().copied().ne(self
@@ -639,6 +646,12 @@ impl ReminderUi {
             set_text(hwnd, CLOCK, &clock_text(remaining));
             set_text(hwnd, TIMER_ACTION, language.text(action));
             set_text(hwnd, STATUS, language.text(status));
+            let open_link = GetDlgItem(hwnd, OPEN_LINK);
+            let visible = GetWindowLongW(open_link, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+            let has_link = timer.completion_url().is_some();
+            if visible != has_link {
+                ShowWindow(open_link, if has_link { SW_SHOWNA } else { SW_HIDE });
+            }
             let progress = if timer.length.is_zero() {
                 1000
             } else {
@@ -950,7 +963,7 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 WS_TABSTOP | ES_AUTOHSCROLL as u32,
             ),
             SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE | TOGGLE
-            | MINUS | PLUS | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK => (
+            | MINUS | PLUS | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK | OPEN_LINK => (
                 windows_sys::core::w!("BUTTON"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
@@ -985,7 +998,7 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
             0,
             class,
             windows_sys::core::w!(""),
-            WS_CHILD | WS_VISIBLE | style,
+            WS_CHILD | style | if id == OPEN_LINK { 0 } else { WS_VISIBLE },
             0,
             0,
             0,
@@ -1090,6 +1103,7 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
             (UNIT, "min"),
             (LINK_LABEL, "URL when finished"),
             (CAPTURE_LINK, "Use current page"),
+            (OPEN_LINK, "Open link"),
             (CLOSE, "Hide floating timer"),
         ],
         Kind::WaterAlert => &[(SKIP_WATER, "Skip"), (DISMISS_ALERT, "I drank")],
@@ -1162,7 +1176,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 | (
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | TOGGLE | MINUS
                     | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK | MONTH | NEW_TIMER
-                    | REMOVE_TIMER | CAPTURE_LINK,
+                    | REMOVE_TIMER | CAPTURE_LINK | OPEN_LINK,
                     BN_CLICKED,
                 ) => post_command(hwnd, id),
                 _ => (),

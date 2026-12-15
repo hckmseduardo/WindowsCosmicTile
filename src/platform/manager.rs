@@ -229,14 +229,9 @@ impl Manager {
         self.auto_install_updates &= self.auto_updates;
         self.keep_awake = super::keep_awake::KeepAwake::from_preference(keep_awake);
     }
-    pub fn save_changed_reminders(&mut self) -> Vec<String> {
+    pub fn save_changed_reminders(&mut self) {
         if self.reminders.state != self.saved_reminders {
             self.save_settings();
-        }
-        if self.reminders.state == self.saved_reminders {
-            self.reminders.take_completed_links()
-        } else {
-            Vec::new()
         }
     }
     pub fn save_settings(&mut self) {

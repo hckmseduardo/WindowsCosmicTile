@@ -14,6 +14,8 @@ pub enum Countdown {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReminderTimer {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub minutes: u32,
     pub countdown: Countdown,
     pub length: Duration,
@@ -25,6 +27,7 @@ impl ReminderTimer {
     pub fn new(id: u64, minutes: u32) -> Self {
         Self {
             id,
+            name: String::new(),
             minutes: minutes.clamp(1, 999),
             countdown: Countdown::Idle,
             length: Duration::ZERO,

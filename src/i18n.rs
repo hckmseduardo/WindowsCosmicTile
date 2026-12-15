@@ -223,6 +223,8 @@ impl Language {
             (Self::Portuguese, "Timers") => "Temporizadores",
             (Self::French, "New timer") => "Nouveau minuteur",
             (Self::Portuguese, "New timer") => "Novo temporizador",
+            (Self::French, "Timer name") => "Nom",
+            (Self::Portuguese, "Timer name") => "Nome",
             (Self::French, "Show timer") => "Afficher",
             (Self::Portuguese, "Show timer") => "Mostrar",
             (Self::French, "Remove timer") => "Supprimer",

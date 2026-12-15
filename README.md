@@ -114,14 +114,15 @@ Unmodified arrow keys are captured only while resize mode is active, and are unr
 
 Owned windows and the standard Win32 dialog class `#32770` are excluded, alongside utility, nonresizable, minimized and DWM-cloaked windows. No English-only title matching is used. A custom application's incorrectly exposed dialog may still require manual floating.
 
-### Floating timer and water reminders
+### Floating timers and water reminders
 
-The tray menu has separate **Floating timer** and **Water reminder** entries. Each option is off by default. Open its settings to turn it on and set the number of minutes with the step buttons or by typing a value and pressing Enter.
+Open **Timers → New timer** from the tray for each countdown you need. Set its duration in minutes and start it on the floating card. Drag the card by its header, pause or reset it, or hide it while it counts down. An orange card appears when time runs out. Select a timer in the **Timers** list to show or remove it.
 
-- Start the **floating timer** in settings or on the floating card. Drag the card by its header, pause or reset from the footer, or hide it while it counts down. **Show floating timer** in its settings brings the card back. An orange alert appears when time runs out.
-- Set how often the blue **water reminder** appears. Choose **I drank** to log the time and the configured serving (initially 250 mL), or **Skip** to dismiss it. Both keep the next reminder on schedule. **Water reminder → Hydration statistics** shows the timestamp and volume of each confirmed drink, with totals for today, the last seven calendar days, and all time. Use the chart to view a day by hour, a Monday–Sunday week by day, or a calendar month by day. Use the calendar or the previous and next buttons to browse past periods. The log is stored on this computer.
+Use **URL when finished** to open an optional HTTP or HTTPS link in your default browser. Switch to the browser tab first, then click **Use current page** on the timer card. Page capture depends on the browser. You can also paste the URL.
 
-Reopening CosmicTile after quitting or rebooting counts the time spent away. A paused timer stays paused. If the timer finished or a water reminder was missed, its alert appears on reopening. Missed water reminders produce one alert, and the next one keeps its original schedule.
+Set how often the blue **Water reminder** appears. Choose **I drank** to log the time and the configured serving (initially 250 mL), or **Skip** to dismiss it. Both keep the next reminder on schedule. **Water reminder → Hydration statistics** shows the timestamp and volume of each confirmed drink, with totals for today, the last seven calendar days, and all time. Use the chart to view a day by hour, a Monday–Sunday week by day, or a calendar month by day. Use the calendar or the previous and next buttons to browse past periods. The log is stored on this computer.
+
+Running timers count the time spent away when you reopen CosmicTile after quitting or rebooting. Paused timers stay paused. If a timer ended while the app was closed, its card appears and its link opens when the app reopens. Missed water reminders produce one alert, and the next one keeps its original schedule.
 
 ### Developer cleanup
 

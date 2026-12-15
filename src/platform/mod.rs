@@ -34,14 +34,17 @@ thread_local! {
     static TICKS: Cell<u32> = const { Cell::new(0) };
 }
 fn with_state(operation: impl FnOnce(&mut Manager)) {
-    STATE.with(|state| {
-        if let Ok(mut borrow) = state.try_borrow_mut() {
-            if let Some(manager) = borrow.as_mut() {
-                operation(manager);
-                manager.save_changed_reminders();
-            }
-        }
+    let completed = STATE.with(|state| {
+        let mut borrow = state.try_borrow_mut().ok()?;
+        let manager = borrow.as_mut()?;
+        operation(manager);
+        Some((manager.hwnd, manager.save_changed_reminders()))
     });
+    if let Some((owner, links)) = completed {
+        for url in links {
+            unsafe { open_web_page(owner, &url) };
+        }
+    }
 }
 unsafe fn tray(manager: &Manager, operation: u32) {
     let mut data: NOTIFYICONDATAW = zeroed();
@@ -250,8 +253,8 @@ unsafe fn show_menu(manager: &mut Manager) {
     append(
         menu,
         reminders::OPEN_TIMER_SETTINGS as usize,
-        language.text("Floating timer"),
-        manager.reminders.timer_enabled,
+        language.text("Timers"),
+        false,
     );
     append(
         menu,
@@ -605,12 +608,13 @@ unsafe fn poll_updates(manager: &mut Manager) {
 unsafe extern "system" fn event_hook(
     _: HWINEVENTHOOK,
     _: u32,
-    _: HWND,
+    foreground: HWND,
     _: i32,
     _: i32,
     _: u32,
     _: u32,
 ) {
+    with_state(|s| s.reminders.remember_foreground(foreground));
     OWNER.with(|owner| {
         if !owner.get().is_null() {
             PostMessageW(owner.get(), REFRESH, 0, 0);

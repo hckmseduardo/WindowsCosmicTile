@@ -1,15 +1,19 @@
 mod appearance;
+mod browser;
 mod chart;
 
 use chart::{ChartView, BREAKDOWN, BUCKETS, CHART, DATE, DAY, MONTH, NEXT, PREVIOUS, TODAY, WEEK};
 
 use super::desktop::wide;
-use crate::reminders::{Countdown, Reminders};
+use crate::reminders::{web_url, Countdown, Reminders};
+use browser::BrowserTarget;
 use chrono::{DateTime, Local, NaiveDate};
 use cosmitile::i18n::Language;
 use std::{
+    collections::HashMap,
     mem::size_of,
     ptr::{null, null_mut},
+    sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant, SystemTime},
 };
 use windows_sys::Win32::{
@@ -41,6 +45,13 @@ const MINUTES: i32 = 210;
 
 const SKIP_WATER: i32 = 211;
 const SERVING: i32 = 212;
+const NEW_TIMER: i32 = 213;
+const REMOVE_TIMER: i32 = 214;
+const TIMER_LIST: i32 = 215;
+const LINK: i32 = 216;
+const CAPTURE_LINK: i32 = 217;
+const LINK_LABEL: i32 = 311;
+const LINK_STATUS: i32 = 312;
 const SERVING_LABEL: i32 = 307;
 const STATISTICS: i32 = 308;
 const TOTALS: i32 = 309;
@@ -70,7 +81,6 @@ enum Kind {
     TimerSettings = 1,
     WaterSettings,
     Timer,
-    TimerAlert,
     WaterAlert,
     Statistics,
 }
@@ -80,9 +90,8 @@ impl Kind {
         match value {
             2 => Self::WaterSettings,
             3 => Self::Timer,
-            4 => Self::TimerAlert,
-            5 => Self::WaterAlert,
-            6 => Self::Statistics,
+            4 => Self::WaterAlert,
+            5 => Self::Statistics,
             _ => Self::TimerSettings,
         }
     }
@@ -95,27 +104,25 @@ impl Kind {
     }
 
     fn alert(self) -> bool {
-        matches!(self, Self::TimerAlert | Self::WaterAlert)
+        self == Self::WaterAlert
     }
 
     fn title(self) -> &'static str {
         match self {
-            Self::TimerSettings => "Floating timer",
+            Self::TimerSettings => "Timers",
             Self::WaterSettings => "Water reminder",
             Self::Statistics => "Hydration statistics",
             Self::Timer => "Timer",
-            Self::TimerAlert => "Time is up",
             Self::WaterAlert => "Time to drink water",
         }
     }
 
     fn size(self) -> (i32, i32) {
         match self {
-            Self::TimerSettings => (380, 232),
+            Self::TimerSettings => (380, 246),
             Self::WaterSettings => (380, 420),
             Self::Statistics => (480, 416),
-            Self::Timer => (280, 172),
-            Self::TimerAlert => (378, 66),
+            Self::Timer => (404, 286),
             Self::WaterAlert => (398, 72),
         }
     }
@@ -124,16 +131,11 @@ impl Kind {
         match self {
             Self::Statistics => &[],
             Self::TimerSettings => &[
-                (HEADING, [66, 24, 222, 23]),
-                (DETAIL, [66, 50, 278, 29]),
-                (TOGGLE, [299, 26, 38, 23]),
-                (MINUS, [20, 113, 34, 30]),
-                (MINUTES_LABEL, [16, 87, 348, 17]),
-                (MINUTES, [147, 120, 51, 17]),
-                (PLUS, [326, 113, 34, 30]),
-                (UNIT, [203, 119, 26, 18]),
-                (TIMER_ACTION, [16, 157, 348, 36]),
-                (SHOW_TIMER, [16, 200, 260, 23]),
+                (HEADING, [66, 24, 266, 23]),
+                (NEW_TIMER, [16, 76, 348, 32]),
+                (TIMER_LIST, [16, 116, 348, 78]),
+                (SHOW_TIMER, [16, 202, 170, 28]),
+                (REMOVE_TIMER, [194, 202, 170, 28]),
                 (CLOSE, [341, 23, 28, 28]),
             ],
             Self::WaterSettings => &[
@@ -154,17 +156,19 @@ impl Kind {
                 (CLOSE, [341, 23, 28, 28]),
             ],
             Self::Timer => &[
-                (HEADING, [51, 11, 184, 19]),
-                (CLOCK, [15, 48, 250, 59]),
-                (STATUS, [15, 135, 168, 24]),
-                (TIMER_ACTION, [203, 133, 30, 28]),
-                (RESET, [236, 133, 30, 28]),
-                (CLOSE, [240, 5, 30, 28]),
-            ],
-            Self::TimerAlert => &[
-                (HEADING, [58, 12, 256, 19]),
-                (DETAIL, [58, 35, 256, 16]),
-                (DISMISS_ALERT, [332, 18, 34, 30]),
+                (HEADING, [51, 11, 310, 19]),
+                (CLOCK, [16, 44, 372, 59]),
+                (STATUS, [16, 124, 278, 24]),
+                (TIMER_ACTION, [324, 122, 30, 28]),
+                (RESET, [358, 122, 30, 28]),
+                (MINUTES_LABEL, [16, 161, 200, 20]),
+                (MINUTES, [228, 159, 52, 24]),
+                (UNIT, [287, 161, 34, 20]),
+                (LINK_LABEL, [16, 198, 372, 20]),
+                (LINK, [16, 221, 234, 25]),
+                (CAPTURE_LINK, [255, 219, 134, 29]),
+                (LINK_STATUS, [16, 253, 372, 20]),
+                (CLOSE, [366, 5, 28, 28]),
             ],
             Self::WaterAlert => &[
                 (HEADING, [58, 13, 171, 20]),
@@ -188,16 +192,23 @@ impl Kind {
     }
 }
 
+struct TimerWindow {
+    hwnd: HWND,
+    capture: Option<(String, Receiver<Option<String>>)>,
+}
+
 pub struct ReminderUi {
-    pub timer_enabled: bool,
+    pub legacy_timer_enabled: bool,
     pub water_enabled: bool,
-    pub timer_minutes: u32,
+    pub legacy_timer_minutes: u32,
     pub water_minutes: u32,
     owner: HWND,
     timer_settings: HWND,
     water_settings: HWND,
-    timer: HWND,
-    timer_alert: HWND,
+    timers: HashMap<u64, TimerWindow>,
+    displayed_timer_ids: Vec<u64>,
+    browser_target: Option<BrowserTarget>,
+    completed_links: Vec<String>,
     water_alert: HWND,
     alert_monitor: HMONITOR,
     pub(super) state: Reminders,
@@ -219,15 +230,17 @@ impl ReminderUi {
             ..Default::default()
         });
         Self {
-            timer_enabled: false,
+            legacy_timer_enabled: false,
             water_enabled: false,
-            timer_minutes: 5,
+            legacy_timer_minutes: 5,
             water_minutes: 30,
             owner,
             timer_settings: null_mut(),
             water_settings: null_mut(),
-            timer: null_mut(),
-            timer_alert: null_mut(),
+            timers: HashMap::new(),
+            displayed_timer_ids: Vec::new(),
+            browser_target: None,
+            completed_links: Vec::new(),
             water_alert: null_mut(),
             alert_monitor: null_mut(),
             state: Reminders::default(),
@@ -240,11 +253,13 @@ impl ReminderUi {
     }
 
     pub unsafe fn start(&mut self, language: Language) {
-        self.state
-            .restore(self.timer_enabled, self.water_interval(), self.now());
-        if !self.state.timer_hidden {
-            self.show_timer(language);
-        }
+        let legacy = self
+            .legacy_timer_enabled
+            .then_some(self.legacy_timer_minutes);
+        self.completed_links = self
+            .state
+            .restore(legacy, self.water_interval(), self.now());
+        self.remember_foreground(GetForegroundWindow());
         self.update(language);
     }
 
@@ -254,8 +269,14 @@ impl ReminderUi {
             .map_or(fallback, |n| n.clamp(1, 999) as u32)
     }
 
-    fn timer_duration(&self) -> Duration {
-        Duration::from_secs(u64::from(self.timer_minutes) * 60)
+    pub fn take_completed_links(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.completed_links)
+    }
+
+    pub unsafe fn remember_foreground(&mut self, hwnd: HWND) {
+        if let Some(target) = BrowserTarget::from_foreground(hwnd) {
+            self.browser_target = Some(target);
+        }
     }
 
     // Absolute deadlines survive reboot. An in-session clock adjustment must not
@@ -271,11 +292,7 @@ impl ReminderUi {
 
     pub unsafe fn open_settings(&mut self, command: i32, language: Language) {
         let (slot, kind, minutes) = if command == OPEN_TIMER_SETTINGS {
-            (
-                &mut self.timer_settings,
-                Kind::TimerSettings,
-                self.timer_minutes,
-            )
+            (&mut self.timer_settings, Kind::TimerSettings, 0)
         } else {
             (
                 &mut self.water_settings,
@@ -285,15 +302,20 @@ impl ReminderUi {
         };
         if slot.is_null() {
             *slot = create(self.owner, kind, language, cursor_monitor());
+            if kind == Kind::TimerSettings {
+                self.refresh_timer_list(language);
+            }
         }
-        let hwnd = *slot;
+        let hwnd = if kind == Kind::TimerSettings {
+            self.timer_settings
+        } else {
+            self.water_settings
+        };
         if !hwnd.is_null() {
-            if IsWindowVisible(hwnd) == 0 {
+            if IsWindowVisible(hwnd) == 0 && kind == Kind::WaterSettings {
                 set_text(hwnd, MINUTES, &minutes.to_string());
-                if kind == Kind::WaterSettings {
-                    set_text(hwnd, SERVING, &self.state.hydration.serving_ml.to_string());
-                    self.displayed_history = None;
-                }
+                set_text(hwnd, SERVING, &self.state.hydration.serving_ml.to_string());
+                self.displayed_history = None;
             }
             ShowWindow(hwnd, SW_SHOWNORMAL);
             SetForegroundWindow(hwnd);
@@ -306,23 +328,54 @@ impl ReminderUi {
         if source.is_null() {
             return false;
         }
+        let now = self.now();
         let mut changed = false;
-        if source == self.timer_settings || source == self.water_settings {
-            let timer = source == self.timer_settings;
-            if matches!(command, MINUTES | MINUS | PLUS | TOGGLE | TIMER_ACTION) {
-                let stored = if timer {
-                    &mut self.timer_minutes
-                } else {
-                    &mut self.water_minutes
-                };
+        if source == self.timer_settings {
+            let index = SendDlgItemMessageW(source, TIMER_LIST, LB_GETCURSEL, 0, 0);
+            let selected = self.displayed_timer_ids.get(index as usize).copied();
+            match command {
+                NEW_TIMER => {
+                    let id = self.state.add_timer(5);
+                    self.refresh_timer_list(language);
+                    if let Some(index) =
+                        self.displayed_timer_ids.iter().position(|&item| item == id)
+                    {
+                        SendDlgItemMessageW(source, TIMER_LIST, LB_SETCURSEL, index, 0);
+                    }
+                }
+                SHOW_TIMER => {
+                    if let Some(timer) = self
+                        .state
+                        .timers
+                        .iter_mut()
+                        .find(|timer| Some(timer.id) == selected)
+                    {
+                        timer.hidden = false;
+                        if let Some(window) = self.timers.get(&timer.id) {
+                            raise_timer(window.hwnd);
+                        }
+                    }
+                }
+                REMOVE_TIMER => {
+                    if let Some(id) = selected {
+                        self.state.timers.retain(|timer| timer.id != id);
+                        if let Some(window) = self.timers.remove(&id) {
+                            DestroyWindow(window.hwnd);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if source == self.water_settings {
+            if matches!(command, MINUTES | MINUS | PLUS | TOGGLE) {
                 let step = i64::from(command == PLUS) - i64::from(command == MINUS);
-                let value = Self::minutes(&text(source, MINUTES), *stored);
+                let value = Self::minutes(&text(source, MINUTES), self.water_minutes);
                 let minutes = (i64::from(value) + step).clamp(1, 999) as u32;
-                changed = *stored != minutes;
-                *stored = minutes;
+                changed = self.water_minutes != minutes;
+                self.water_minutes = minutes;
                 set_text(source, MINUTES, &minutes.to_string());
             }
-            if !timer && command == SERVING {
+            if command == SERVING {
                 let hydration = &mut self.state.hydration;
                 if let Ok(ml) = text(source, SERVING).trim().parse::<u32>() {
                     hydration.serving_ml = ml.clamp(1, 5000);
@@ -330,21 +383,11 @@ impl ReminderUi {
                 set_text(source, SERVING, &hydration.serving_ml.to_string());
             }
             match command {
-                TOGGLE if timer => {
-                    self.timer_enabled = !self.timer_enabled;
-                    self.state.reset_timer();
-                    if self.timer_enabled {
-                        self.show_timer(language);
-                    } else {
-                        ShowWindow(self.timer, SW_HIDE);
-                    }
-                    changed = true;
-                }
                 TOGGLE => {
                     self.water_enabled = !self.water_enabled;
                     changed = true;
                 }
-                STATISTICS if !timer => {
+                STATISTICS => {
                     let monitor = MonitorFromWindow(source, MONITOR_DEFAULTTONEAREST);
                     if self.statistics.is_null() {
                         self.statistics = create(self.owner, Kind::Statistics, language, monitor);
@@ -359,18 +402,10 @@ impl ReminderUi {
                         }
                     }
                 }
-                SHOW_TIMER => self.show_timer(language),
-                TIMER_ACTION if timer && self.timer_enabled => {
-                    if matches!(self.state.countdown, Countdown::Idle | Countdown::Finished) {
-                        self.show_timer(language);
-                    }
-                    self.toggle_timer();
-                }
                 _ => (),
             }
-            if !timer && changed {
-                self.state
-                    .set_water_interval(self.water_interval(), self.now());
+            if changed {
+                self.state.set_water_interval(self.water_interval(), now);
             }
         } else if source == self.statistics {
             if command == CLOSE {
@@ -381,18 +416,42 @@ impl ReminderUi {
             } else {
                 self.chart.command(source, command);
             }
-        } else if source == self.timer {
-            match command {
-                TIMER_ACTION if self.timer_enabled => self.toggle_timer(),
-                RESET => self.state.reset_timer(),
-                CLOSE => {
-                    self.state.timer_hidden = true;
-                    ShowWindow(self.timer, SW_HIDE);
+        } else if let Some((&id, window)) = self
+            .timers
+            .iter_mut()
+            .find(|(_, window)| window.hwnd == source)
+        {
+            if let Some(timer) = self.state.timers.iter_mut().find(|timer| timer.id == id) {
+                match command {
+                    TIMER_ACTION | MINUTES => {
+                        timer.minutes = Self::minutes(&text(source, MINUTES), timer.minutes);
+                        set_text(source, MINUTES, &timer.minutes.to_string());
+                        if command == TIMER_ACTION {
+                            timer.toggle(now);
+                        }
+                    }
+                    RESET => timer.reset(),
+                    CLOSE => timer.hidden = true,
+                    LINK => {
+                        timer.link = text(source, LINK).trim().to_owned();
+                        show_link_status(source, &timer.link, language);
+                    }
+                    CAPTURE_LINK if window.capture.is_none() => {
+                        if let Some(target) = self.browser_target {
+                            window.capture = Some((text(source, LINK), target.capture()));
+                            EnableWindow(GetDlgItem(source, CAPTURE_LINK), 0);
+                            set_text(source, LINK_STATUS, language.text("Reading browser page…"));
+                        } else {
+                            set_text(
+                                source,
+                                LINK_STATUS,
+                                language.text("Page unavailable. Paste its URL above."),
+                            );
+                        }
+                    }
+                    _ => (),
                 }
-                _ => (),
             }
-        } else if source == self.timer_alert && command == DISMISS_ALERT {
-            self.state.timer_alert = false;
         } else if source == self.water_alert && matches!(command, DISMISS_ALERT | SKIP_WATER) {
             self.state
                 .respond_to_water(command == DISMISS_ALERT, SystemTime::now());
@@ -401,42 +460,30 @@ impl ReminderUi {
         changed
     }
 
-    fn toggle_timer(&mut self) {
-        self.state.toggle_timer(self.now(), self.timer_duration());
-    }
-
-    unsafe fn show_timer(&mut self, language: Language) {
-        if !self.timer_enabled {
+    unsafe fn refresh_timer_list(&mut self, language: Language) {
+        if self.timer_settings.is_null() {
             return;
         }
-        self.state.timer_hidden = false;
-        if self.timer.is_null() {
-            self.timer = create(self.owner, Kind::Timer, language, cursor_monitor());
+        let list = GetDlgItem(self.timer_settings, TIMER_LIST);
+        let selection = SendMessageW(list, LB_GETCURSEL, 0, 0) as usize;
+        let selected = self.displayed_timer_ids.get(selection).copied();
+        self.displayed_timer_ids = self.state.timers.iter().map(|timer| timer.id).collect();
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        for id in &self.displayed_timer_ids {
+            let name = format!("{} {id}", language.text("Timer"));
+            SendMessageW(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
         }
-        if !self.timer.is_null() && IsWindowVisible(self.timer) == 0 {
-            keep_on_screen(self.timer);
-            SetWindowPos(
-                self.timer,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        let selection = self
+            .displayed_timer_ids
+            .iter()
+            .position(|&id| Some(id) == selected)
+            .unwrap_or_else(|| selection.min(self.displayed_timer_ids.len().saturating_sub(1)));
+        SendMessageW(list, LB_SETCURSEL, selection, 0);
+        for id in [SHOW_TIMER, REMOVE_TIMER] {
+            EnableWindow(
+                GetDlgItem(self.timer_settings, id),
+                (!self.displayed_timer_ids.is_empty()).into(),
             );
-            for alert in [self.water_alert, self.timer_alert] {
-                if IsWindowVisible(alert) != 0 {
-                    SetWindowPos(
-                        alert,
-                        HWND_TOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
-            }
         }
     }
 
@@ -444,7 +491,10 @@ impl ReminderUi {
         self.alert_monitor = null_mut();
         self.chart.invalidate();
         self.displayed_history = None;
-        for hwnd in [self.timer, self.timer_settings, self.water_settings] {
+        for hwnd in [self.timer_settings, self.water_settings]
+            .into_iter()
+            .chain(self.timers.values().map(|window| window.hwnd))
+        {
             if !hwnd.is_null() {
                 keep_on_screen(hwnd);
             }
@@ -460,7 +510,7 @@ impl ReminderUi {
 
     pub unsafe fn translate(&self, message: &mut MSG) -> bool {
         let hwnd = GetAncestor(message.hwnd, GA_ROOT);
-        if hwnd.is_null() || !self.windows().iter().any(|&(window, _)| window == hwnd) {
+        if hwnd.is_null() || !self.windows().any(|(window, _)| window == hwnd) {
             return false;
         }
         if message.message == WM_KEYDOWN {
@@ -470,10 +520,10 @@ impl ReminderUi {
             }
             if message.wParam == VK_RETURN as usize {
                 match GetDlgCtrlID(message.hwnd) {
-                    id @ (MINUTES | SERVING) => post_command(hwnd, id),
+                    id @ (MINUTES | SERVING | LINK) => post_command(hwnd, id),
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE
                     | TOGGLE | MINUS | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK
-                    | MONTH => {
+                    | MONTH | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK => {
                         PostMessageW(message.hwnd, BM_CLICK, 0, 0);
                     }
                     _ => return false,
@@ -484,15 +534,19 @@ impl ReminderUi {
         IsDialogMessageW(hwnd, message) != 0
     }
 
-    fn windows(&self) -> [(HWND, Kind); 6] {
+    fn windows(&self) -> impl Iterator<Item = (HWND, Kind)> + '_ {
         [
             (self.timer_settings, Kind::TimerSettings),
             (self.water_settings, Kind::WaterSettings),
             (self.statistics, Kind::Statistics),
-            (self.timer, Kind::Timer),
-            (self.timer_alert, Kind::TimerAlert),
             (self.water_alert, Kind::WaterAlert),
         ]
+        .into_iter()
+        .chain(
+            self.timers
+                .values()
+                .map(|window| (window.hwnd, Kind::Timer)),
+        )
     }
 
     pub unsafe fn language_changed(&mut self, language: Language) {
@@ -501,35 +555,23 @@ impl ReminderUi {
                 localize(hwnd, kind, language);
             }
         }
+        self.refresh_timer_list(language);
         self.update(language);
     }
 
     pub unsafe fn update(&mut self, language: Language) {
         let now = self.now();
-        self.state.update(now);
-        let (action, status, visual) = match self.state.countdown {
-            Countdown::Idle => ("Start", "Ready to start", ON),
-            Countdown::Running(_) => ("Pause", "Running", RUNNING),
-            Countdown::Paused(_) => ("Resume", "Paused", ON),
-            Countdown::Finished => ("Restart timer", "Time is up", FINISHED),
-        };
-        if IsWindowVisible(self.timer_settings) != 0 {
-            let hwnd = self.timer_settings;
-            set_visual(hwnd, if self.timer_enabled { visual } else { OFF });
-            set_toggle(
-                hwnd,
-                self.timer_enabled,
-                language,
-                "Enable floating timer",
-                "Disable floating timer",
-            );
-            set_text(hwnd, TIMER_ACTION, language.text(action));
-            EnableWindow(GetDlgItem(hwnd, TIMER_ACTION), self.timer_enabled.into());
-            let reveal = GetDlgItem(hwnd, SHOW_TIMER);
-            let hidden = self.timer_enabled && IsWindowVisible(self.timer) == 0;
-            if (IsWindowVisible(reveal) != 0) != hidden {
-                ShowWindow(reveal, if hidden { SW_SHOWNA } else { SW_HIDE });
-            }
+        self.poll_browser_capture(language);
+        self.completed_links.extend(self.state.update(now));
+        if !self.timer_settings.is_null()
+            && (self.displayed_timer_ids.len() != self.state.timers.len()
+                || self.displayed_timer_ids.iter().copied().ne(self
+                    .state
+                    .timers
+                    .iter()
+                    .map(|timer| timer.id)))
+        {
+            self.refresh_timer_list(language);
         }
         if IsWindowVisible(self.water_settings) != 0 {
             let hwnd = self.water_settings;
@@ -552,29 +594,100 @@ impl ReminderUi {
             set_text(hwnd, STATUS, &status);
             self.refresh_history(language);
         }
-        if IsWindowVisible(self.timer) != 0 {
-            let hwnd = self.timer;
-            let remaining = self.state.timer_remaining(now, self.timer_duration());
+        for timer in &self.state.timers {
+            if timer.hidden {
+                if let Some(window) = self.timers.get(&timer.id) {
+                    if IsWindowVisible(window.hwnd) != 0 {
+                        ShowWindow(window.hwnd, SW_HIDE);
+                    }
+                }
+                continue;
+            }
+            if !self.timers.contains_key(&timer.id) {
+                let monitor = cursor_monitor();
+                let hwnd = create(self.owner, Kind::Timer, language, monitor);
+                if hwnd.is_null() {
+                    continue;
+                }
+                position_timer(hwnd, monitor, &self.timers);
+                set_text(hwnd, MINUTES, &timer.minutes.to_string());
+                set_text(hwnd, LINK, &timer.link);
+                show_link_status(hwnd, &timer.link, language);
+                self.timers.insert(
+                    timer.id,
+                    TimerWindow {
+                        hwnd,
+                        capture: None,
+                    },
+                );
+            }
+            let hwnd = self.timers[&timer.id].hwnd;
+            let (action, status, visual) = match timer.countdown {
+                Countdown::Idle => ("Start", "Ready to start", ON),
+                Countdown::Running(_) => ("Pause", "Running", RUNNING),
+                Countdown::Paused(_) => ("Resume", "Paused", ON),
+                Countdown::Finished => ("Restart timer", "Time is up", FINISHED),
+            };
+            let finished = visual == FINISHED && GetWindowLongPtrW(hwnd, VISUAL_SLOT) != FINISHED;
+            let title = format!("{} {}", language.text("Timer"), timer.id);
+            if text(hwnd, HEADING) != title {
+                SetWindowTextW(hwnd, wide(&title).as_ptr());
+                set_text(hwnd, HEADING, &title);
+            }
+            let remaining = timer.remaining(now);
             set_visual(hwnd, visual);
             set_text(hwnd, CLOCK, &clock_text(remaining));
             set_text(hwnd, TIMER_ACTION, language.text(action));
             set_text(hwnd, STATUS, language.text(status));
-            let progress = if self.state.timer_length.is_zero() {
+            let progress = if timer.length.is_zero() {
                 1000
             } else {
-                (1000.0 * remaining.as_secs_f64() / self.state.timer_length.as_secs_f64()) as isize
+                (1000.0 * remaining.as_secs_f64() / timer.length.as_secs_f64()).min(1000.0) as isize
             };
             if GetWindowLongPtrW(hwnd, PROGRESS_SLOT) != progress {
                 SetWindowLongPtrW(hwnd, PROGRESS_SLOT, progress);
-                let track = appearance::track(GetDpiForWindow(hwnd) as i32);
-                InvalidateRect(hwnd, &track, 0);
+                InvalidateRect(hwnd, &appearance::track(GetDpiForWindow(hwnd) as i32), 0);
+            }
+            if finished || IsWindowVisible(hwnd) == 0 {
+                raise_timer(hwnd);
             }
         }
         if IsWindowVisible(self.statistics) != 0 {
             self.chart
                 .refresh(self.statistics, &self.state.hydration, language);
         }
-        self.update_alerts(language);
+        self.update_water_alert(language);
+    }
+
+    unsafe fn poll_browser_capture(&mut self, language: Language) {
+        for timer in &mut self.state.timers {
+            let Some(window) = self.timers.get_mut(&timer.id) else {
+                continue;
+            };
+            let Some((previous, capture)) = &window.capture else {
+                continue;
+            };
+            let url = match capture.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => continue,
+                Err(TryRecvError::Disconnected) => None,
+            };
+            if text(window.hwnd, LINK) == *previous {
+                if let Some(url) = url {
+                    set_text(window.hwnd, LINK, &url);
+                    timer.link = url;
+                    show_link_status(window.hwnd, &timer.link, language);
+                } else {
+                    set_text(
+                        window.hwnd,
+                        LINK_STATUS,
+                        language.text("Page unavailable. Paste its URL above."),
+                    );
+                }
+            }
+            EnableWindow(GetDlgItem(window.hwnd, CAPTURE_LINK), 1);
+            window.capture = None;
+        }
     }
 
     unsafe fn refresh_history(&mut self, language: Language) {
@@ -623,65 +736,118 @@ impl ReminderUi {
         self.displayed_history = Some(key);
     }
 
-    unsafe fn update_alerts(&mut self, language: Language) {
-        if !self.state.timer_alert && !self.state.water_alert {
+    unsafe fn update_water_alert(&mut self, language: Language) {
+        if !self.state.water_alert {
             self.alert_monitor = null_mut();
-        } else if work_area(self.alert_monitor).is_none() {
+            if IsWindowVisible(self.water_alert) != 0 {
+                ShowWindow(self.water_alert, SW_HIDE);
+            }
+            return;
+        }
+        if work_area(self.alert_monitor).is_none() {
             self.alert_monitor = cursor_monitor();
         }
-        let area = work_area(self.alert_monitor);
-        let mut bottom = area.map_or(0, |rect| rect.bottom);
-        // Place the hydration alert lowest when both cards are visible.
-        for (shown, hwnd, kind) in [
-            (
-                self.state.water_alert,
-                &mut self.water_alert,
-                Kind::WaterAlert,
-            ),
-            (
-                self.state.timer_alert,
-                &mut self.timer_alert,
-                Kind::TimerAlert,
-            ),
-        ] {
-            if !shown {
-                if IsWindowVisible(*hwnd) != 0 {
-                    ShowWindow(*hwnd, SW_HIDE);
-                }
-                continue;
-            }
-            let Some(area) = area else { continue };
-            if hwnd.is_null() {
-                *hwnd = create(self.owner, kind, language, self.alert_monitor);
-            }
-            if !hwnd.is_null() {
-                if kind == Kind::WaterAlert {
-                    let detail = format!(
-                        "{} · {} mL",
-                        language.text("One serving"),
-                        self.state.hydration.serving_ml
-                    );
-                    set_text(*hwnd, DETAIL, &detail);
-                }
-                let dpi = GetDpiForWindow(*hwnd) as i32;
-                let rect = bounds(*hwnd);
-                let x = (area.right - (rect.right - rect.left) - scale(16, dpi)).max(area.left);
-                let y = (bottom - (rect.bottom - rect.top) - scale(8, dpi)).max(area.top);
-                if IsWindowVisible(*hwnd) == 0 || rect.left != x || rect.top != y {
-                    SetWindowPos(
-                        *hwnd,
-                        HWND_TOPMOST,
-                        x,
-                        y,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
-                }
-                bottom = y;
+        let Some(area) = work_area(self.alert_monitor) else {
+            return;
+        };
+        if self.water_alert.is_null() {
+            self.water_alert = create(self.owner, Kind::WaterAlert, language, self.alert_monitor);
+        }
+        if !self.water_alert.is_null() {
+            let hwnd = self.water_alert;
+            let detail = format!(
+                "{} · {} mL",
+                language.text("One serving"),
+                self.state.hydration.serving_ml
+            );
+            set_text(hwnd, DETAIL, &detail);
+            let dpi = GetDpiForWindow(hwnd) as i32;
+            let rect = bounds(hwnd);
+            let x = (area.right - (rect.right - rect.left) - scale(16, dpi)).max(area.left);
+            let y = (area.bottom - (rect.bottom - rect.top) - scale(8, dpi)).max(area.top);
+            if IsWindowVisible(hwnd) == 0 || rect.left != x || rect.top != y {
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
             }
         }
     }
+}
+
+unsafe fn show_link_status(hwnd: HWND, link: &str, language: Language) {
+    let message = if link.is_empty() || web_url(link).is_some() {
+        ""
+    } else {
+        language.text("Enter an http:// or https:// URL.")
+    };
+    set_text(hwnd, LINK_STATUS, message);
+}
+
+unsafe fn raise_timer(hwnd: HWND) {
+    keep_on_screen(hwnd);
+    SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+}
+
+unsafe fn position_timer(hwnd: HWND, monitor: HMONITOR, windows: &HashMap<u64, TimerWindow>) {
+    let Some(area) = work_area(monitor) else {
+        return;
+    };
+    let rect = bounds(hwnd);
+    let dpi = GetDpiForWindow(hwnd) as i32;
+    let inset = scale(16, dpi);
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    let step_x = width + inset;
+    let step_y = height + inset;
+    let columns = ((area.right - area.left - inset) / step_x).max(1);
+    let rows = ((area.bottom - area.top - inset) / step_y).max(1);
+    let occupied: Vec<_> = windows
+        .values()
+        .filter(|window| IsWindowVisible(window.hwnd) != 0)
+        .map(|window| bounds(window.hwnd))
+        .collect();
+    let offset = scale(22, dpi) * (occupied.len() % 10) as i32;
+    let (mut x, mut y) = (
+        area.right - width - inset - offset,
+        area.top + inset + offset,
+    );
+    for slot in 0..columns * rows {
+        let left = area.right - width - inset - slot / rows * step_x;
+        let top = area.top + inset + slot % rows * step_y;
+        if !occupied.iter().any(|other| {
+            left < other.right
+                && left + width > other.left
+                && top < other.bottom
+                && top + height > other.top
+        }) {
+            x = left;
+            y = top;
+            break;
+        }
+    }
+    SetWindowPos(
+        hwnd,
+        null_mut(),
+        x,
+        y,
+        0,
+        0,
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
 }
 
 fn clock_text(remaining: Duration) -> String {
@@ -779,8 +945,12 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 windows_sys::core::w!("EDIT"),
                 WS_TABSTOP | (ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL) as u32,
             ),
+            LINK => (
+                windows_sys::core::w!("EDIT"),
+                WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            ),
             SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE | TOGGLE
-            | MINUS | PLUS => (
+            | MINUS | PLUS | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK => (
                 windows_sys::core::w!("BUTTON"),
                 WS_TABSTOP | BS_OWNERDRAW as u32,
             ),
@@ -801,7 +971,7 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 windows_sys::core::w!("STATIC"),
                 windows_sys::Win32::System::SystemServices::SS_OWNERDRAW,
             ),
-            HISTORY | BUCKETS => (
+            HISTORY | BUCKETS | TIMER_LIST => (
                 windows_sys::core::w!("LISTBOX"),
                 WS_TABSTOP | WS_VSCROLL | LBS_NOINTEGRALHEIGHT as u32,
             ),
@@ -826,8 +996,11 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
             null(),
         );
     }
-    if matches!(kind, Kind::TimerSettings | Kind::WaterSettings) {
+    if matches!(kind, Kind::Timer | Kind::WaterSettings) {
         SendDlgItemMessageW(hwnd, MINUTES, EM_SETLIMITTEXT, 3, 0);
+    }
+    if kind == Kind::Timer {
+        SendDlgItemMessageW(hwnd, LINK, EM_SETLIMITTEXT, 65535, 0);
     }
     if kind == Kind::WaterSettings {
         SendDlgItemMessageW(hwnd, SERVING, EM_SETLIMITTEXT, 4, 0);
@@ -896,12 +1069,9 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
             (CLOSE, "Close"),
         ],
         Kind::TimerSettings => &[
-            (DETAIL, "A visual alert when the countdown ends."),
-            (MINUTES_LABEL, "Duration"),
-            (MINUS, "Decrease duration"),
-            (PLUS, "Increase duration"),
-            (UNIT, "min"),
-            (SHOW_TIMER, "Show floating timer"),
+            (NEW_TIMER, "New timer"),
+            (SHOW_TIMER, "Show timer"),
+            (REMOVE_TIMER, "Remove timer"),
             (CLOSE, "Close"),
         ],
         Kind::WaterSettings => &[
@@ -914,8 +1084,14 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
             (UNIT, "min"),
             (CLOSE, "Close"),
         ],
-        Kind::Timer => &[(RESET, "Reset"), (CLOSE, "Hide floating timer")],
-        Kind::TimerAlert => &[(DETAIL, "The countdown has ended."), (DISMISS_ALERT, "OK")],
+        Kind::Timer => &[
+            (RESET, "Reset"),
+            (MINUTES_LABEL, "Duration"),
+            (UNIT, "min"),
+            (LINK_LABEL, "URL when finished"),
+            (CAPTURE_LINK, "Use current page"),
+            (CLOSE, "Hide floating timer"),
+        ],
         Kind::WaterAlert => &[(SKIP_WATER, "Skip"), (DISMISS_ALERT, "I drank")],
     };
     for &(id, key) in labels {
@@ -924,7 +1100,8 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
 }
 
 unsafe fn text(hwnd: HWND, id: i32) -> String {
-    let mut value = [0u16; 128];
+    let length = GetWindowTextLengthW(GetDlgItem(hwnd, id)).max(0) as usize;
+    let mut value = vec![0u16; length + 1];
     let length = GetDlgItemTextW(hwnd, id, value.as_mut_ptr(), value.len() as i32) as usize;
     String::from_utf16_lossy(&value[..length])
 }
@@ -981,9 +1158,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
                 (MINUTES | SERVING, EN_KILLFOCUS)
+                | (LINK, EN_CHANGE)
                 | (
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | TOGGLE | MINUS
-                    | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK | MONTH,
+                    | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK | MONTH | NEW_TIMER
+                    | REMOVE_TIMER | CAPTURE_LINK,
                     BN_CLICKED,
                 ) => post_command(hwnd, id),
                 _ => (),
@@ -1002,16 +1181,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         WM_CLOSE => {
             if kind == Kind::WaterAlert {
                 post_command(hwnd, SKIP_WATER);
-            } else if kind == Kind::TimerAlert {
-                post_command(hwnd, DISMISS_ALERT);
             } else if kind == Kind::Timer {
                 post_command(hwnd, CLOSE);
             } else {
-                if matches!(kind, Kind::TimerSettings | Kind::WaterSettings) {
+                if kind == Kind::WaterSettings {
                     post_command(hwnd, MINUTES);
-                    if kind == Kind::WaterSettings {
-                        post_command(hwnd, SERVING);
-                    }
+                    post_command(hwnd, SERVING);
                 }
                 ShowWindow(hwnd, SW_HIDE);
                 if kind == Kind::Statistics {

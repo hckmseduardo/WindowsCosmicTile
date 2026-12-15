@@ -35,12 +35,14 @@ thread_local! {
 }
 fn with_state(operation: impl FnOnce(&mut Manager)) {
     STATE.with(|state| {
-        if let Ok(mut borrow) = state.try_borrow_mut() {
-            if let Some(manager) = borrow.as_mut() {
-                operation(manager);
-                manager.save_changed_reminders();
-            }
-        }
+        let Ok(mut borrow) = state.try_borrow_mut() else {
+            return;
+        };
+        let Some(manager) = borrow.as_mut() else {
+            return;
+        };
+        operation(manager);
+        manager.save_changed_reminders();
     });
 }
 unsafe fn tray(manager: &Manager, operation: u32) {
@@ -250,8 +252,8 @@ unsafe fn show_menu(manager: &mut Manager) {
     append(
         menu,
         reminders::OPEN_TIMER_SETTINGS as usize,
-        language.text("Floating timer"),
-        manager.reminders.timer_enabled,
+        language.text("Timers"),
+        false,
     );
     append(
         menu,
@@ -605,12 +607,13 @@ unsafe fn poll_updates(manager: &mut Manager) {
 unsafe extern "system" fn event_hook(
     _: HWINEVENTHOOK,
     _: u32,
-    _: HWND,
+    foreground: HWND,
     _: i32,
     _: i32,
     _: u32,
     _: u32,
 ) {
+    with_state(|s| s.reminders.remember_foreground(foreground));
     OWNER.with(|owner| {
         if !owner.get().is_null() {
             PostMessageW(owner.get(), REFRESH, 0, 0);
@@ -649,6 +652,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         TRAY => {
             if matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
                 with_state(|s| show_menu(s));
+            }
+            0
+        }
+        REMINDER_COMMAND if w as i32 == reminders::OPEN_LINK => {
+            let source = l as HWND;
+            let mut url = None;
+            with_state(|s| url = s.reminders.completion_url(source));
+            if let Some(url) = url {
+                open_web_page(source, &url);
             }
             0
         }

@@ -24,13 +24,6 @@ struct Colors {
 
 fn colors(kind: Kind, visual: isize) -> Colors {
     match kind {
-        Kind::TimerAlert => Colors {
-            surface: 0x302423,
-            edge: 0x98704b,
-            accent: AMBER,
-            tint: 0x4d3931,
-            pressed: 0x634832,
-        },
         Kind::WaterAlert => Colors {
             surface: 0x1c273d,
             edge: 0x5a6caa,
@@ -147,7 +140,7 @@ unsafe fn font(height: i32, weight: u32) -> HFONT {
 pub(super) unsafe fn layout(hwnd: HWND, kind: Kind, dpi: i32) {
     let (font_size, title_size) = match kind {
         Kind::Timer => (12, 53),
-        Kind::TimerAlert | Kind::WaterAlert => (12, 14),
+        Kind::WaterAlert => (12, 14),
         Kind::Statistics => (15, 25),
         _ => (13, 16),
     };
@@ -201,7 +194,7 @@ pub(super) unsafe fn layout(hwnd: HWND, kind: Kind, dpi: i32) {
 }
 
 pub(super) fn track(dpi: i32) -> RECT {
-    rect(dpi, 15, 122, 250, 3)
+    rect(dpi, 16, 111, 372, 3)
 }
 
 pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
@@ -235,7 +228,7 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
             Icon::Water
         };
         draw_icon(dc, rect(dpi, 24, 31, 22, 22), colors.accent, icon);
-        if kind != Kind::Statistics {
+        if kind == Kind::WaterSettings {
             bordered(
                 dc,
                 rect(dpi, 16, 109, 348, 38),
@@ -247,7 +240,7 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
     } else if kind == Kind::Timer {
         draw_icon(dc, rect(dpi, 10, 11, 15, 15), MUTED, Icon::Grip);
         draw_icon(dc, rect(dpi, 29, 11, 15, 15), colors.accent, Icon::Timer);
-        fill(dc, &rect(dpi, 1, 37, 278, 1), LINE);
+        fill(dc, &rect(dpi, 1, 37, width - 2, 1), LINE);
         let mut bar = track(dpi);
         let background = if visual == FINISHED {
             0xbc865a
@@ -264,12 +257,7 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
         let stripe = rect(dpi, 0, 0, 3, height);
         fill(dc, &stripe, colors.accent);
         rounded(dc, rect(dpi, 12, 16, 34, 34), scale(8, dpi), colors.tint);
-        let icon = if kind == Kind::TimerAlert {
-            Icon::Bell
-        } else {
-            Icon::Water
-        };
-        draw_icon(dc, rect(dpi, 19, 23, 20, 20), colors.accent, icon);
+        draw_icon(dc, rect(dpi, 19, 23, 20, 20), colors.accent, Icon::Water);
     }
     EndPaint(hwnd, &paint);
 }
@@ -282,7 +270,10 @@ pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) ->
     }
     let visual = GetWindowLongPtrW(hwnd, VISUAL_SLOT);
     let colors = colors(kind, visual);
-    let background = if matches!(id, MINUTES | UNIT | SERVING | HISTORY | BUCKETS) {
+    let background = if matches!(
+        id,
+        MINUTES | SERVING | HISTORY | BUCKETS | LINK | TIMER_LIST
+    ) {
         INPUT
     } else {
         colors.surface
@@ -296,7 +287,8 @@ pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) ->
         STATUS if visual == FINISHED || (kind == Kind::WaterSettings && visual == ON) => {
             colors.accent
         }
-        STATUS | DETAIL | MINUTES_LABEL | UNIT => MUTED,
+        LINK_STATUS => AMBER,
+        STATUS | DETAIL | MINUTES_LABEL | UNIT | LINK_LABEL => MUTED,
         _ => TEXT,
     };
     SetTextColor(dc, color(foreground));
@@ -384,14 +376,14 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
                     bordered(dc, area, radius, edge, surface);
                     (foreground, Some(action_icon(visual)))
                 }
-                DISMISS_ALERT | SKIP_WATER => {
+                DISMISS_ALERT | SKIP_WATER | OPEN_LINK => {
                     let surface = if pressed { colors.pressed } else { colors.tint };
                     bordered(dc, area, radius, colors.edge, surface);
                     let icon =
                         (kind == Kind::WaterAlert && id == DISMISS_ALERT).then_some(Icon::Check);
                     (colors.accent, icon)
                 }
-                PREVIOUS | NEXT | TODAY => {
+                PREVIOUS | NEXT | TODAY | NEW_TIMER | SHOW_TIMER | REMOVE_TIMER | CAPTURE_LINK => {
                     let surface = if pressed { colors.pressed } else { colors.tint };
                     bordered(dc, area, radius, colors.edge, surface);
                     (if disabled { MUTED } else { TEXT }, None)
@@ -417,11 +409,7 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
                 DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
             );
             let mut text_area = area;
-            text_area.left += if id == SHOW_TIMER {
-                scale(2, dpi)
-            } else {
-                (area.right - area.left - measured.right + extra) / 2
-            };
+            text_area.left += (area.right - area.left - measured.right + extra) / 2;
             if let Some(icon) = icon {
                 let size = scale(13, dpi);
                 let top = (area.bottom - size) / 2;
@@ -469,7 +457,6 @@ fn action_icon(visual: isize) -> Icon {
 enum Icon {
     Timer,
     Water,
-    Bell,
     Grip,
     Close,
     Play,
@@ -526,20 +513,6 @@ unsafe fn draw_icon(dc: HDC, area: RECT, rgb: u32, icon: Icon) {
                 (12, 3),
             ]);
             curve(&[(9, 14), (9, 16), (10, 17), (12, 17)]);
-        }
-        Icon::Bell => {
-            curve(&[
-                (6, 10),
-                (6, 2),
-                (18, 2),
-                (18, 10),
-                (18, 15),
-                (19, 14),
-                (20, 17),
-            ]);
-            curve(&[(6, 10), (6, 15), (5, 14), (4, 17)]);
-            line(&[(4, 17), (20, 17)]);
-            curve(&[(9, 19), (9, 23), (15, 23), (15, 19)]);
         }
         Icon::Grip => {
             for x in [10, 14] {

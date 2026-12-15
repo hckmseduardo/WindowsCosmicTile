@@ -199,10 +199,10 @@ impl Manager {
                         self.saved_reminders = serde_json::from_str(value).unwrap_or_default();
                         self.reminders.state = self.saved_reminders.clone();
                     }
-                    "timer_enabled" => self.reminders.timer_enabled = value == "true",
+                    "timer_enabled" => self.reminders.legacy_timer_enabled = value == "true",
                     "water_enabled" => self.reminders.water_enabled = value == "true",
                     "timer_minutes" => {
-                        self.reminders.timer_minutes =
+                        self.reminders.legacy_timer_minutes =
                             super::reminders::ReminderUi::minutes(value, 5)
                     }
                     "water_minutes" => {
@@ -247,11 +247,10 @@ impl Manager {
         let session = serde_json::to_string(&self.reminders.state)?;
         let page_layouts = serde_json::to_string(&self.page_preferences)?;
         let settings = format!(
-            "language={}\ngap={}\nhint={}\ncolor={}\nkeep_awake={}\nauto_updates={}\nauto_install_updates={}\nlast_update_check={}\ndeclined_update={}\ntimer_enabled={}\nwater_enabled={}\ntimer_minutes={}\nwater_minutes={}\nreminder_state_v1={session}\npage_layouts={page_layouts}\n",
+            "language={}\ngap={}\nhint={}\ncolor={}\nkeep_awake={}\nauto_updates={}\nauto_install_updates={}\nlast_update_check={}\ndeclined_update={}\nwater_enabled={}\nwater_minutes={}\nreminder_state_v1={session}\npage_layouts={page_layouts}\n",
             self.language.code(), self.gap, self.hint_enabled, self.hint.color, self.keep_awake.preferred(),
             self.auto_updates, self.auto_install_updates, self.last_update_check, self.declined_update,
-            self.reminders.timer_enabled, self.reminders.water_enabled,
-            self.reminders.timer_minutes, self.reminders.water_minutes
+            self.reminders.water_enabled, self.reminders.water_minutes
         );
         file.write_all(settings.as_bytes())?;
         file.as_file().sync_all()?;

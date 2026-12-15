@@ -5,7 +5,7 @@ mod chart;
 use chart::{ChartView, BREAKDOWN, BUCKETS, CHART, DATE, DAY, MONTH, NEXT, PREVIOUS, TODAY, WEEK};
 
 use super::desktop::wide;
-use crate::reminders::{web_url, Countdown, Reminders};
+use crate::reminders::{web_url, Countdown, ReminderTimer, Reminders};
 use browser::BrowserTarget;
 use chrono::{DateTime, Local, NaiveDate};
 use cosmitile::i18n::Language;
@@ -21,7 +21,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::{
         LibraryLoader::GetModuleHandleW,
-        SystemServices::{SS_CENTER, SS_CENTERIMAGE, SS_LEFT},
+        SystemServices::{SS_CENTER, SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX},
     },
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT},
@@ -51,8 +51,10 @@ const TIMER_LIST: i32 = 215;
 const LINK: i32 = 216;
 const CAPTURE_LINK: i32 = 217;
 pub(super) const OPEN_LINK: i32 = 218;
+const TIMER_NAME: i32 = 219;
 const LINK_LABEL: i32 = 311;
 const LINK_STATUS: i32 = 312;
+const TIMER_NAME_LABEL: i32 = 313;
 const SERVING_LABEL: i32 = 307;
 const STATISTICS: i32 = 308;
 const TOTALS: i32 = 309;
@@ -123,7 +125,7 @@ impl Kind {
             Self::TimerSettings => (380, 246),
             Self::WaterSettings => (380, 420),
             Self::Statistics => (480, 416),
-            Self::Timer => (404, 286),
+            Self::Timer => (404, 320),
             Self::WaterAlert => (398, 72),
         }
     }
@@ -163,13 +165,15 @@ impl Kind {
                 (OPEN_LINK, [180, 122, 134, 28]),
                 (TIMER_ACTION, [324, 122, 30, 28]),
                 (RESET, [358, 122, 30, 28]),
-                (MINUTES_LABEL, [16, 161, 200, 20]),
-                (MINUTES, [228, 159, 52, 24]),
-                (UNIT, [287, 161, 34, 20]),
-                (LINK_LABEL, [16, 198, 372, 20]),
-                (LINK, [16, 221, 234, 25]),
-                (CAPTURE_LINK, [255, 219, 134, 29]),
-                (LINK_STATUS, [16, 253, 372, 20]),
+                (TIMER_NAME_LABEL, [16, 161, 90, 24]),
+                (TIMER_NAME, [112, 161, 276, 24]),
+                (MINUTES_LABEL, [16, 195, 200, 20]),
+                (MINUTES, [228, 193, 52, 24]),
+                (UNIT, [287, 195, 34, 20]),
+                (LINK_LABEL, [16, 232, 372, 20]),
+                (LINK, [16, 255, 234, 25]),
+                (CAPTURE_LINK, [255, 253, 134, 29]),
+                (LINK_STATUS, [16, 287, 372, 20]),
                 (CLOSE, [366, 5, 28, 28]),
             ],
             Self::WaterAlert => &[
@@ -439,6 +443,14 @@ impl ReminderUi {
                     }
                     RESET => timer.reset(),
                     CLOSE => timer.hidden = true,
+                    TIMER_NAME => {
+                        let input = text(source, TIMER_NAME);
+                        let name = input.trim();
+                        if timer.name != name {
+                            timer.name = name.to_owned();
+                            self.refresh_timer_list(language);
+                        }
+                    }
                     LINK => {
                         timer.link = text(source, LINK).trim().to_owned();
                         show_link_status(source, &timer.link, language);
@@ -476,8 +488,8 @@ impl ReminderUi {
         let selected = self.displayed_timer_ids.get(selection).copied();
         self.displayed_timer_ids = self.state.timers.iter().map(|timer| timer.id).collect();
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        for id in &self.displayed_timer_ids {
-            let name = format!("{} {id}", language.text("Timer"));
+        for timer in &self.state.timers {
+            let name = timer_title(timer, language);
             SendMessageW(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
         }
         let selection = self
@@ -527,7 +539,7 @@ impl ReminderUi {
             }
             if message.wParam == VK_RETURN as usize {
                 match GetDlgCtrlID(message.hwnd) {
-                    id @ (MINUTES | SERVING | LINK) => post_command(hwnd, id),
+                    id @ (MINUTES | SERVING | TIMER_NAME | LINK) => post_command(hwnd, id),
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE
                     | TOGGLE | MINUS | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK
                     | MONTH | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK | OPEN_LINK => {
@@ -617,6 +629,7 @@ impl ReminderUi {
                     continue;
                 }
                 position_timer(hwnd, monitor, &self.timers);
+                set_text(hwnd, TIMER_NAME, &timer.name);
                 set_text(hwnd, MINUTES, &timer.minutes.to_string());
                 set_text(hwnd, LINK, &timer.link);
                 show_link_status(hwnd, &timer.link, language);
@@ -636,7 +649,7 @@ impl ReminderUi {
                 Countdown::Finished => ("Restart timer", "Time is up", FINISHED),
             };
             let finished = visual == FINISHED && GetWindowLongPtrW(hwnd, VISUAL_SLOT) != FINISHED;
-            let title = format!("{} {}", language.text("Timer"), timer.id);
+            let title = timer_title(timer, language);
             if text(hwnd, HEADING) != title {
                 SetWindowTextW(hwnd, wide(&title).as_ptr());
                 set_text(hwnd, HEADING, &title);
@@ -790,6 +803,14 @@ impl ReminderUi {
                 );
             }
         }
+    }
+}
+
+fn timer_title(timer: &ReminderTimer, language: Language) -> String {
+    if timer.name.is_empty() {
+        format!("{} {}", language.text("Timer"), timer.id)
+    } else {
+        timer.name.clone()
     }
 }
 
@@ -958,7 +979,7 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 windows_sys::core::w!("EDIT"),
                 WS_TABSTOP | (ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL) as u32,
             ),
-            LINK => (
+            TIMER_NAME | LINK => (
                 windows_sys::core::w!("EDIT"),
                 WS_TABSTOP | ES_AUTOHSCROLL as u32,
             ),
@@ -989,6 +1010,11 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 WS_TABSTOP | WS_VSCROLL | LBS_NOINTEGRALHEIGHT as u32,
             ),
             CLOCK => (windows_sys::core::w!("STATIC"), SS_CENTER | SS_CENTERIMAGE),
+            HEADING if kind == Kind::Timer => (
+                windows_sys::core::w!("STATIC"),
+                SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX,
+            ),
+            TIMER_NAME_LABEL => (windows_sys::core::w!("STATIC"), SS_LEFT | SS_CENTERIMAGE),
             HEADING | STATUS if !kind.settings() => {
                 (windows_sys::core::w!("STATIC"), SS_LEFT | SS_CENTERIMAGE)
             }
@@ -1099,6 +1125,7 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
         ],
         Kind::Timer => &[
             (RESET, "Reset"),
+            (TIMER_NAME_LABEL, "Timer name"),
             (MINUTES_LABEL, "Duration"),
             (UNIT, "min"),
             (LINK_LABEL, "URL when finished"),
@@ -1172,7 +1199,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
                 (MINUTES | SERVING, EN_KILLFOCUS)
-                | (LINK, EN_CHANGE)
+                | (TIMER_NAME | LINK, EN_CHANGE)
                 | (
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | TOGGLE | MINUS
                     | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK | MONTH | NEW_TIMER

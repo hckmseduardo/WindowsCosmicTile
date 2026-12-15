@@ -179,6 +179,8 @@ mod tests {
             timer.toggle(start);
             timer.hidden = true;
         }
+        state.timers[0].name = "Revisão do projeto".to_owned();
+        state.timers[1].name = "Pausa".to_owned();
         state.timers[1].toggle(start + minute / 4);
 
         assert!(state
@@ -196,6 +198,9 @@ mod tests {
         let later = start + minute * 10;
         let mut state = reopen(&state);
         state.restore(None, None, later);
+        assert_eq!(state.timers[0].name, "Revisão do projeto");
+        assert_eq!(state.timers[1].name, "Pausa");
+        assert!(state.timers[2].name.is_empty());
         assert!(state.timers[0].hidden && state.timers[1].hidden && !state.timers[2].hidden);
         assert_eq!(state.timers[2].countdown, Countdown::Finished);
         assert!(state.timers[2].completion_url().is_none());

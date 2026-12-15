@@ -9,6 +9,7 @@ const TIMER_SURFACE: u32 = 0x13202c;
 const CYAN: u32 = 0x78e4ed;
 const BLUE: u32 = 0xb0c2ff;
 const AMBER: u32 = 0xffc887;
+const FINISHED_BANNER: u32 = 0x49301d;
 const TEXT: u32 = 0xf3f6fa;
 const MUTED: u32 = 0xa7b4c3;
 const LINE: u32 = 0x293441;
@@ -46,8 +47,8 @@ fn colors(kind: Kind, visual: isize) -> Colors {
             pressed: 0x344564,
         },
         Kind::Timer if visual == FINISHED => Colors {
-            surface: TIMER_SURFACE,
-            edge: 0xb98b59,
+            surface: 0x251e1b,
+            edge: AMBER,
             accent: AMBER,
             tint: 0x202f3e,
             pressed: 0x32475a,
@@ -218,7 +219,13 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
     let (width, height) = kind.size();
     let area = rect(dpi, 0, 0, width, height);
     let radius = scale(if kind.alert() { 10 } else { 13 }, dpi);
-    bordered(dc, area, radius, colors.edge, colors.surface);
+    if kind == Kind::Timer && visual == FINISHED {
+        let border = scale(3, dpi);
+        rounded(dc, area, radius, colors.edge);
+        rounded(dc, inset(area, border), radius - border, colors.surface);
+    } else {
+        bordered(dc, area, radius, colors.edge, colors.surface);
+    }
 
     if kind.settings() {
         rounded(dc, rect(dpi, 16, 23, 38, 38), scale(9, dpi), colors.tint);
@@ -238,6 +245,14 @@ pub(super) unsafe fn paint(hwnd: HWND, kind: Kind) {
             );
         }
     } else if kind == Kind::Timer {
+        if visual == FINISHED {
+            rounded(
+                dc,
+                rect(dpi, 10, 118, 384, 36),
+                scale(7, dpi),
+                FINISHED_BANNER,
+            );
+        }
         draw_icon(dc, rect(dpi, 10, 11, 15, 15), MUTED, Icon::Grip);
         draw_icon(dc, rect(dpi, 29, 11, 15, 15), colors.accent, Icon::Timer);
         fill(dc, &rect(dpi, 1, 37, width - 2, 1), LINE);
@@ -270,17 +285,14 @@ pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) ->
     }
     let visual = GetWindowLongPtrW(hwnd, VISUAL_SLOT);
     let colors = colors(kind, visual);
-    let background = if matches!(
-        id,
-        MINUTES | SERVING | HISTORY | BUCKETS | LINK | TIMER_LIST
-    ) {
-        INPUT
-    } else {
-        colors.surface
+    let background = match id {
+        MINUTES | SERVING | HISTORY | BUCKETS | TIMER_NAME | LINK | TIMER_LIST => INPUT,
+        STATUS if visual == FINISHED => FINISHED_BANNER,
+        _ => colors.surface,
     };
     let foreground = match id {
         CLOCK => colors.accent,
-        HEADING if kind.alert() => colors.accent,
+        HEADING if kind.alert() || visual == FINISHED => colors.accent,
         chart::PERIOD_TOTAL => colors.accent,
         BREAKDOWN => MUTED,
         DETAIL if kind.alert() => 0xd2dce8,
@@ -288,7 +300,7 @@ pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) ->
             colors.accent
         }
         LINK_STATUS => AMBER,
-        STATUS | DETAIL | MINUTES_LABEL | UNIT | LINK_LABEL => MUTED,
+        STATUS | DETAIL | MINUTES_LABEL | UNIT | TIMER_NAME_LABEL | LINK_LABEL => MUTED,
         _ => TEXT,
     };
     SetTextColor(dc, color(foreground));
@@ -306,10 +318,10 @@ pub(super) unsafe fn button(hwnd: HWND, kind: Kind, draw: &DRAWITEMSTRUCT) {
     let dc = draw.hDC;
     let pressed = draw.itemState & ODS_SELECTED != 0;
     let disabled = draw.itemState & ODS_DISABLED != 0;
-    let background = if matches!(id, MINUS | PLUS) {
-        INPUT
-    } else {
-        colors.surface
+    let background = match id {
+        MINUS | PLUS => INPUT,
+        TIMER_ACTION | RESET | OPEN_LINK if visual == FINISHED => FINISHED_BANNER,
+        _ => colors.surface,
     };
     fill(dc, &area, background);
     let radius = scale(6, dpi);

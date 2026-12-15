@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.22
+
+- Click **I drank** to log one serving and see a congratulatory message with the total water logged today in milliliters.
+
 ## 0.2.21
 
 - Edit **Timer name** to name each countdown. The name is saved and appears on the card and in the timer list.

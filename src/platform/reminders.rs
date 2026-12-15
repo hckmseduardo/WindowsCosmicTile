@@ -181,6 +181,8 @@ impl Kind {
                 (DETAIL, [58, 38, 171, 20]),
                 (DISMISS_ALERT, [231, 20, 87, 32]),
                 (SKIP_WATER, [324, 20, 62, 32]),
+                (TOTALS, [58, 38, 286, 20]),
+                (CLOSE, [352, 20, 32, 32]),
             ],
         }
     }
@@ -215,6 +217,7 @@ pub struct ReminderUi {
     displayed_timer_ids: Vec<u64>,
     browser_target: Option<BrowserTarget>,
     water_alert: HWND,
+    water_confirmation: Option<u64>,
     alert_monitor: HMONITOR,
     pub(super) state: Reminders,
     statistics: HWND,
@@ -246,6 +249,7 @@ impl ReminderUi {
             displayed_timer_ids: Vec::new(),
             browser_target: None,
             water_alert: null_mut(),
+            water_confirmation: None,
             alert_monitor: null_mut(),
             state: Reminders::default(),
             statistics: null_mut(),
@@ -396,6 +400,9 @@ impl ReminderUi {
             match command {
                 TOGGLE => {
                     self.water_enabled = !self.water_enabled;
+                    if !self.water_enabled {
+                        self.water_confirmation = None;
+                    }
                     changed = true;
                 }
                 STATISTICS => {
@@ -471,9 +478,21 @@ impl ReminderUi {
                     _ => (),
                 }
             }
-        } else if source == self.water_alert && matches!(command, DISMISS_ALERT | SKIP_WATER) {
-            self.state
-                .respond_to_water(command == DISMISS_ALERT, SystemTime::now());
+        } else if source == self.water_alert {
+            match command {
+                DISMISS_ALERT => {
+                    if let Some(total) = self.state.respond_to_water(true, SystemTime::now()) {
+                        self.water_confirmation = Some(total);
+                        changed = true;
+                    }
+                }
+                SKIP_WATER => {
+                    changed = self.state.water_alert;
+                    self.state.respond_to_water(false, SystemTime::now());
+                    self.water_confirmation = None;
+                }
+                _ => (),
+            }
         }
         self.update(language);
         changed
@@ -763,7 +782,9 @@ impl ReminderUi {
     }
 
     unsafe fn update_water_alert(&mut self, language: Language) {
-        if !self.state.water_alert {
+        if self.state.water_alert {
+            self.water_confirmation = None;
+        } else if self.water_confirmation.is_none() {
             self.alert_monitor = null_mut();
             if IsWindowVisible(self.water_alert) != 0 {
                 ShowWindow(self.water_alert, SW_HIDE);
@@ -781,12 +802,37 @@ impl ReminderUi {
         }
         if !self.water_alert.is_null() {
             let hwnd = self.water_alert;
-            let detail = format!(
-                "{} · {} mL",
-                language.text("One serving"),
-                self.state.hydration.serving_ml
-            );
-            set_text(hwnd, DETAIL, &detail);
+            let confirmed = self.water_confirmation.is_some();
+            let title = language.text(if confirmed {
+                "Nice work!"
+            } else {
+                Kind::WaterAlert.title()
+            });
+            if text(hwnd, HEADING) != title {
+                SetWindowTextW(hwnd, wide(title).as_ptr());
+                set_text(hwnd, HEADING, title);
+            }
+            if let Some(total) = self.water_confirmation {
+                let message = language
+                    .text("You’ve had {total} mL of water today.")
+                    .replace("{total}", &total.to_string());
+                set_text(hwnd, TOTALS, &message);
+            } else {
+                let detail = format!(
+                    "{} · {} mL",
+                    language.text("One serving"),
+                    self.state.hydration.serving_ml
+                );
+                set_text(hwnd, DETAIL, &detail);
+            }
+            for id in [DETAIL, DISMISS_ALERT, SKIP_WATER, TOTALS, CLOSE] {
+                let control = GetDlgItem(hwnd, id);
+                let visible = GetWindowLongW(control, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+                let show = confirmed == matches!(id, TOTALS | CLOSE);
+                if visible != show {
+                    ShowWindow(control, if show { SW_SHOWNA } else { SW_HIDE });
+                }
+            }
             let dpi = GetDpiForWindow(hwnd) as i32;
             let rect = bounds(hwnd);
             let x = (area.right - (rect.right - rect.left) - scale(16, dpi)).max(area.left);
@@ -1133,7 +1179,11 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
             (OPEN_LINK, "Open link"),
             (CLOSE, "Hide floating timer"),
         ],
-        Kind::WaterAlert => &[(SKIP_WATER, "Skip"), (DISMISS_ALERT, "I drank")],
+        Kind::WaterAlert => &[
+            (SKIP_WATER, "Skip"),
+            (DISMISS_ALERT, "I drank"),
+            (CLOSE, "Close"),
+        ],
     };
     for &(id, key) in labels {
         set_text(hwnd, id, language.text(key));

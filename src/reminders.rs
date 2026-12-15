@@ -135,17 +135,20 @@ impl Reminders {
         }
     }
 
-    pub fn respond_to_water(&mut self, drank: bool, at: SystemTime) {
+    pub fn respond_to_water(&mut self, drank: bool, at: SystemTime) -> Option<u64> {
         if !self.water_alert {
-            return;
-        }
-        if drank {
-            Rc::make_mut(&mut self.hydration.drinks).push(Drink {
-                confirmed_at: at,
-                milliliters: self.hydration.serving_ml,
-            });
+            return None;
         }
         self.water_alert = false;
+        if !drank {
+            return None;
+        }
+        Rc::make_mut(&mut self.hydration.drinks).push(Drink {
+            confirmed_at: at,
+            milliliters: self.hydration.serving_ml,
+        });
+        let today = DateTime::<Local>::from(at).date_naive();
+        Some(self.hydration.totals(today).today)
     }
 
     pub fn water_remaining(&self, now: SystemTime) -> Option<Duration> {
@@ -304,16 +307,16 @@ mod tests {
         let minute = Duration::from_secs(60);
         state.set_water_interval(Some(minute), start);
         state.update(start + minute);
-        state.respond_to_water(false, start + minute);
-        state.respond_to_water(true, start + minute);
+        assert_eq!(state.respond_to_water(false, start + minute), None);
+        assert_eq!(state.respond_to_water(true, start + minute), None);
         assert!(state.hydration.drinks.is_empty());
 
         let due = start + 2 * minute;
         let clicked = due + Duration::from_secs(15);
         state.update(due);
-        state.respond_to_water(true, clicked);
+        assert_eq!(state.respond_to_water(true, clicked), Some(250));
         state.hydration.serving_ml = 400;
-        state.respond_to_water(true, clicked);
+        assert_eq!(state.respond_to_water(true, clicked), None);
         let mut restored = reopen(&state);
         restored.restore(None, Some(minute), clicked);
         assert!(!restored.water_alert);
@@ -340,18 +343,24 @@ mod tests {
         use chrono::TimeZone;
         let mut state = Reminders::default();
         let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
-        for (day, hour, ml) in [(2, 23, 100), (3, 0, 200), (8, 23, 300), (9, 0, 400)] {
+        for (day, hour, ml, total) in [
+            (2, 23, 100, 100),
+            (3, 0, 200, 200),
+            (8, 23, 300, 300),
+            (9, 0, 400, 400),
+            (9, 1, 250, 650),
+        ] {
             let at = Local.with_ymd_and_hms(2026, 12, day, hour, 0, 0).unwrap();
             state.water_alert = true;
             state.hydration.serving_ml = ml;
-            state.respond_to_water(true, at.into());
+            assert_eq!(state.respond_to_water(true, at.into()), Some(total));
         }
         assert_eq!(
             state.hydration.totals(today),
             WaterTotals {
-                today: 400,
-                week: 900,
-                all: 1000
+                today: 650,
+                week: 1150,
+                all: 1250
             }
         );
     }

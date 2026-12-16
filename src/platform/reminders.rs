@@ -205,6 +205,11 @@ struct TimerWindow {
     capture: Option<(String, Receiver<Option<String>>)>,
 }
 
+struct WaterConfirmation {
+    total: u64,
+    expires_at: Instant,
+}
+
 pub struct ReminderUi {
     pub legacy_timer_enabled: bool,
     pub water_enabled: bool,
@@ -217,7 +222,7 @@ pub struct ReminderUi {
     displayed_timer_ids: Vec<u64>,
     browser_target: Option<BrowserTarget>,
     water_alert: HWND,
-    water_confirmation: Option<u64>,
+    water_confirmation: Option<WaterConfirmation>,
     alert_monitor: HMONITOR,
     pub(super) state: Reminders,
     statistics: HWND,
@@ -482,7 +487,10 @@ impl ReminderUi {
             match command {
                 DISMISS_ALERT => {
                     if let Some(total) = self.state.respond_to_water(true, SystemTime::now()) {
-                        self.water_confirmation = Some(total);
+                        self.water_confirmation = Some(WaterConfirmation {
+                            total,
+                            expires_at: Instant::now() + Duration::from_secs(5),
+                        });
                         changed = true;
                     }
                 }
@@ -782,9 +790,15 @@ impl ReminderUi {
     }
 
     unsafe fn update_water_alert(&mut self, language: Language) {
-        if self.state.water_alert {
+        if self.state.water_alert
+            || self
+                .water_confirmation
+                .as_ref()
+                .is_some_and(|confirmation| Instant::now() >= confirmation.expires_at)
+        {
             self.water_confirmation = None;
-        } else if self.water_confirmation.is_none() {
+        }
+        if !self.state.water_alert && self.water_confirmation.is_none() {
             self.alert_monitor = null_mut();
             if IsWindowVisible(self.water_alert) != 0 {
                 ShowWindow(self.water_alert, SW_HIDE);
@@ -812,10 +826,10 @@ impl ReminderUi {
                 SetWindowTextW(hwnd, wide(title).as_ptr());
                 set_text(hwnd, HEADING, title);
             }
-            if let Some(total) = self.water_confirmation {
+            if let Some(confirmation) = &self.water_confirmation {
                 let message = language
                     .text("You’ve had {total} mL of water today.")
-                    .replace("{total}", &total.to_string());
+                    .replace("{total}", &confirmation.total.to_string());
                 set_text(hwnd, TOTALS, &message);
             } else {
                 let detail = format!(
@@ -1352,5 +1366,38 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             DefWindowProcW(hwnd, message, w, l)
         }
         _ => DefWindowProcW(hwnd, message, w, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hydration_confirmation_expires_without_recording_another_drink() {
+        unsafe {
+            let language = Language::Portuguese;
+            let mut ui = ReminderUi::new(null_mut());
+            ui.state.water_alert = true;
+            ui.update(language);
+            let alert = ui.water_alert;
+            assert_ne!(IsWindowVisible(alert), 0);
+
+            assert!(ui.command(DISMISS_ALERT, alert, language));
+            assert_ne!(IsWindowVisible(alert), 0);
+            assert_eq!(text(alert, TOTALS), "Você já bebeu 250 mL de água hoje.");
+            ui.water_confirmation.as_mut().unwrap().expires_at = Instant::now();
+
+            ui.update(language);
+            assert_eq!(IsWindowVisible(alert), 0);
+            assert!(ui.water_confirmation.is_none());
+            assert_eq!(ui.state.hydration.drinks.len(), 1);
+
+            ui.state.water_alert = true;
+            ui.update(language);
+            assert_ne!(IsWindowVisible(alert), 0);
+            assert_eq!(text(alert, HEADING), "Hora de beber água");
+            DestroyWindow(alert);
+        }
     }
 }

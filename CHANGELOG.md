@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.23
+
+- After clicking **I drank**, the message with your daily water total closes automatically after five seconds. You can also close it manually.
+
 ## 0.2.22
 
 - Click **I drank** to log one serving and see a congratulatory message with the total water logged today in milliliters.

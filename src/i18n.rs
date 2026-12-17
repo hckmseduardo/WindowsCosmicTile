@@ -225,6 +225,8 @@ impl Language {
             (Self::Portuguese, "New timer") => "Novo temporizador",
             (Self::French, "Timer name") => "Nom",
             (Self::Portuguese, "Timer name") => "Nome",
+            (Self::French, "Time left") => "Temps restant",
+            (Self::Portuguese, "Time left") => "Tempo restante",
             (Self::French, "Show timer") => "Afficher",
             (Self::Portuguese, "Show timer") => "Mostrar",
             (Self::French, "Remove timer") => "Supprimer",

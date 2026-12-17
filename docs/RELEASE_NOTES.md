@@ -1,3 +1,3 @@
-# CosmicTile v0.2.23 for Windows
+# CosmicTile v0.2.24 for Windows
 
-- After clicking **I drank**, the message with your daily water total closes automatically after five seconds. You can also close it manually.
+- See each timer’s live countdown in the timer list, even when its card is hidden. Click a saved URL in the list to open it in your default browser.

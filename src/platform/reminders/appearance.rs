@@ -168,6 +168,9 @@ pub(super) unsafe fn layout(hwnd: HWND, kind: Kind, dpi: i32) {
         };
         SendMessageW(GetDlgItem(hwnd, id), WM_SETFONT, selected as usize, 1);
     }
+    if kind == Kind::TimerSettings {
+        timer_list::resize_columns(GetDlgItem(hwnd, TIMER_LIST), dpi);
+    }
     for (slot, replacement) in [(FONT_SLOT, regular), (HEADING_FONT_SLOT, heading)] {
         let old = SetWindowLongPtrW(hwnd, slot, replacement as isize);
         if old != 0 {
@@ -286,7 +289,7 @@ pub(super) unsafe fn control_colors(hwnd: HWND, kind: Kind, dc: HDC, id: i32) ->
     let visual = GetWindowLongPtrW(hwnd, VISUAL_SLOT);
     let colors = colors(kind, visual);
     let background = match id {
-        MINUTES | SERVING | HISTORY | BUCKETS | TIMER_NAME | LINK | TIMER_LIST => INPUT,
+        MINUTES | SERVING | HISTORY | BUCKETS | TIMER_NAME | LINK => INPUT,
         STATUS if visual == FINISHED => FINISHED_BANNER,
         _ => colors.surface,
     };

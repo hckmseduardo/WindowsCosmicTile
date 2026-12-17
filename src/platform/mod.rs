@@ -664,6 +664,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             0
         }
+        REMINDER_COMMAND if w as i32 == reminders::OPEN_LIST_LINK => {
+            let mut link = None;
+            with_state(|s| link = s.reminders.timer_list_url(l as u64));
+            if let Some((source, url)) = link {
+                open_web_page(source, &url);
+            }
+            0
+        }
         REMINDER_COMMAND => {
             with_state(|s| {
                 if s.reminders.command(w as i32, l as HWND, s.language) {

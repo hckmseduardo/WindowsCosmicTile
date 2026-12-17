@@ -1,6 +1,7 @@
 mod appearance;
 mod browser;
 mod chart;
+mod timer_list;
 
 use chart::{ChartView, BREAKDOWN, BUCKETS, CHART, DATE, DAY, MONTH, NEXT, PREVIOUS, TODAY, WEEK};
 
@@ -24,7 +25,10 @@ use windows_sys::Win32::{
         SystemServices::{SS_CENTER, SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX},
     },
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT},
+        Controls::{
+            DRAWITEMSTRUCT, EM_SETLIMITTEXT, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL,
+            WC_LISTVIEWW,
+        },
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE, VK_RETURN},
         WindowsAndMessaging::*,
@@ -52,6 +56,7 @@ const LINK: i32 = 216;
 const CAPTURE_LINK: i32 = 217;
 pub(super) const OPEN_LINK: i32 = 218;
 const TIMER_NAME: i32 = 219;
+pub(super) const OPEN_LIST_LINK: i32 = 220;
 const LINK_LABEL: i32 = 311;
 const LINK_STATUS: i32 = 312;
 const TIMER_NAME_LABEL: i32 = 313;
@@ -122,7 +127,7 @@ impl Kind {
 
     fn size(self) -> (i32, i32) {
         match self {
-            Self::TimerSettings => (380, 246),
+            Self::TimerSettings => (506, 302),
             Self::WaterSettings => (380, 420),
             Self::Statistics => (480, 416),
             Self::Timer => (404, 320),
@@ -134,12 +139,12 @@ impl Kind {
         match self {
             Self::Statistics => &[],
             Self::TimerSettings => &[
-                (HEADING, [66, 24, 266, 23]),
-                (NEW_TIMER, [16, 76, 348, 32]),
-                (TIMER_LIST, [16, 116, 348, 78]),
-                (SHOW_TIMER, [16, 202, 170, 28]),
-                (REMOVE_TIMER, [194, 202, 170, 28]),
-                (CLOSE, [341, 23, 28, 28]),
+                (HEADING, [66, 24, 405, 23]),
+                (NEW_TIMER, [16, 76, 474, 32]),
+                (TIMER_LIST, [16, 116, 474, 134]),
+                (SHOW_TIMER, [16, 258, 233, 28]),
+                (REMOVE_TIMER, [257, 258, 233, 28]),
+                (CLOSE, [467, 23, 28, 28]),
             ],
             Self::WaterSettings => &[
                 (HEADING, [66, 24, 222, 23]),
@@ -219,7 +224,7 @@ pub struct ReminderUi {
     timer_settings: HWND,
     water_settings: HWND,
     timers: HashMap<u64, TimerWindow>,
-    displayed_timer_ids: Vec<u64>,
+    timer_rows: Vec<timer_list::Row>,
     browser_target: Option<BrowserTarget>,
     water_alert: HWND,
     water_confirmation: Option<WaterConfirmation>,
@@ -251,7 +256,7 @@ impl ReminderUi {
             timer_settings: null_mut(),
             water_settings: null_mut(),
             timers: HashMap::new(),
-            displayed_timer_ids: Vec::new(),
+            timer_rows: Vec::new(),
             browser_target: None,
             water_alert: null_mut(),
             water_confirmation: None,
@@ -293,6 +298,11 @@ impl ReminderUi {
             .completion_url()
     }
 
+    pub fn timer_list_url(&self, id: u64) -> Option<(HWND, String)> {
+        let timer = self.state.timers.iter().find(|timer| timer.id == id)?;
+        web_url(&timer.link).map(|url| (self.timer_settings, url))
+    }
+
     pub unsafe fn remember_foreground(&mut self, hwnd: HWND) {
         if let Some(target) = BrowserTarget::from_foreground(hwnd) {
             self.browser_target = Some(target);
@@ -322,9 +332,6 @@ impl ReminderUi {
         };
         if slot.is_null() {
             *slot = create(self.owner, kind, language, cursor_monitor());
-            if kind == Kind::TimerSettings {
-                self.refresh_timer_list(language);
-            }
         }
         let hwnd = if kind == Kind::TimerSettings {
             self.timer_settings
@@ -351,16 +358,14 @@ impl ReminderUi {
         let now = self.now();
         let mut changed = false;
         if source == self.timer_settings {
-            let index = SendDlgItemMessageW(source, TIMER_LIST, LB_GETCURSEL, 0, 0);
-            let selected = self.displayed_timer_ids.get(index as usize).copied();
+            let list = GetDlgItem(source, TIMER_LIST);
+            let selected = timer_list::selected_id(list);
             match command {
                 NEW_TIMER => {
                     let id = self.state.add_timer(5);
-                    self.refresh_timer_list(language);
-                    if let Some(index) =
-                        self.displayed_timer_ids.iter().position(|&item| item == id)
-                    {
-                        SendDlgItemMessageW(source, TIMER_LIST, LB_SETCURSEL, index, 0);
+                    self.refresh_timer_list(language, now);
+                    if let Some(index) = self.timer_rows.iter().position(|row| row.id == id) {
+                        timer_list::select(list, index);
                     }
                 }
                 SHOW_TIMER => {
@@ -457,11 +462,7 @@ impl ReminderUi {
                     CLOSE => timer.hidden = true,
                     TIMER_NAME => {
                         let input = text(source, TIMER_NAME);
-                        let name = input.trim();
-                        if timer.name != name {
-                            timer.name = name.to_owned();
-                            self.refresh_timer_list(language);
-                        }
+                        timer.name = input.trim().to_owned();
                     }
                     LINK => {
                         timer.link = text(source, LINK).trim().to_owned();
@@ -506,29 +507,22 @@ impl ReminderUi {
         changed
     }
 
-    unsafe fn refresh_timer_list(&mut self, language: Language) {
-        if self.timer_settings.is_null() {
+    unsafe fn refresh_timer_list(&mut self, language: Language, now: SystemTime) {
+        let list = GetDlgItem(self.timer_settings, TIMER_LIST);
+        if list.is_null() {
             return;
         }
-        let list = GetDlgItem(self.timer_settings, TIMER_LIST);
-        let selection = SendMessageW(list, LB_GETCURSEL, 0, 0) as usize;
-        let selected = self.displayed_timer_ids.get(selection).copied();
-        self.displayed_timer_ids = self.state.timers.iter().map(|timer| timer.id).collect();
-        SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        for timer in &self.state.timers {
-            let name = timer_title(timer, language);
-            SendMessageW(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
-        }
-        let selection = self
-            .displayed_timer_ids
-            .iter()
-            .position(|&id| Some(id) == selected)
-            .unwrap_or_else(|| selection.min(self.displayed_timer_ids.len().saturating_sub(1)));
-        SendMessageW(list, LB_SETCURSEL, selection, 0);
+        timer_list::refresh(
+            list,
+            &mut self.timer_rows,
+            &self.state.timers,
+            language,
+            now,
+        );
         for id in [SHOW_TIMER, REMOVE_TIMER] {
             EnableWindow(
                 GetDlgItem(self.timer_settings, id),
-                (!self.displayed_timer_ids.is_empty()).into(),
+                (!self.timer_rows.is_empty()).into(),
             );
         }
     }
@@ -567,6 +561,7 @@ impl ReminderUi {
             if message.wParam == VK_RETURN as usize {
                 match GetDlgCtrlID(message.hwnd) {
                     id @ (MINUTES | SERVING | TIMER_NAME | LINK) => post_command(hwnd, id),
+                    TIMER_LIST => timer_list::activate_selected(hwnd, message.hwnd),
                     SHOW_TIMER | TIMER_ACTION | RESET | DISMISS_ALERT | SKIP_WATER | CLOSE
                     | TOGGLE | MINUS | PLUS | STATISTICS | PREVIOUS | NEXT | TODAY | DAY | WEEK
                     | MONTH | NEW_TIMER | REMOVE_TIMER | CAPTURE_LINK | OPEN_LINK => {
@@ -601,7 +596,6 @@ impl ReminderUi {
                 localize(hwnd, kind, language);
             }
         }
-        self.refresh_timer_list(language);
         self.update(language);
     }
 
@@ -609,15 +603,8 @@ impl ReminderUi {
         let now = self.now();
         self.poll_browser_capture(language);
         self.state.update(now);
-        if !self.timer_settings.is_null()
-            && (self.displayed_timer_ids.len() != self.state.timers.len()
-                || self.displayed_timer_ids.iter().copied().ne(self
-                    .state
-                    .timers
-                    .iter()
-                    .map(|timer| timer.id)))
-        {
-            self.refresh_timer_list(language);
+        if IsWindowVisible(self.timer_settings) != 0 {
+            self.refresh_timer_list(language, now);
         }
         if IsWindowVisible(self.water_settings) != 0 {
             let hwnd = self.water_settings;
@@ -1010,6 +997,9 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
     if kind == Kind::Statistics {
         chart::init_date_control();
     }
+    if kind == Kind::TimerSettings {
+        timer_list::init_control();
+    }
     let area = work_area(monitor).unwrap_or_default();
     let mut ex_style = WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT;
     if !kind.settings() {
@@ -1065,7 +1055,11 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
                 windows_sys::core::w!("STATIC"),
                 windows_sys::Win32::System::SystemServices::SS_OWNERDRAW,
             ),
-            HISTORY | BUCKETS | TIMER_LIST => (
+            TIMER_LIST => (
+                WC_LISTVIEWW,
+                WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+            ),
+            HISTORY | BUCKETS => (
                 windows_sys::core::w!("LISTBOX"),
                 WS_TABSTOP | WS_VSCROLL | LBS_NOINTEGRALHEIGHT as u32,
             ),
@@ -1094,6 +1088,9 @@ unsafe fn create(owner: HWND, kind: Kind, language: Language, monitor: HMONITOR)
             instance,
             null(),
         );
+    }
+    if kind == Kind::TimerSettings {
+        timer_list::init_columns(GetDlgItem(hwnd, TIMER_LIST));
     }
     if matches!(kind, Kind::Timer | Kind::WaterSettings) {
         SendDlgItemMessageW(hwnd, MINUTES, EM_SETLIMITTEXT, 3, 0);
@@ -1202,6 +1199,9 @@ unsafe fn localize(hwnd: HWND, kind: Kind, language: Language) {
     for &(id, key) in labels {
         set_text(hwnd, id, language.text(key));
     }
+    if kind == Kind::TimerSettings {
+        timer_list::localize(GetDlgItem(hwnd, TIMER_LIST), language);
+    }
 }
 
 unsafe fn text(hwnd: HWND, id: i32) -> String {
@@ -1283,6 +1283,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             0
         }
+        WM_NOTIFY if kind == Kind::TimerSettings => timer_list::notify(hwnd, l),
         WM_CLOSE => {
             if kind == Kind::WaterAlert {
                 post_command(hwnd, SKIP_WATER);
@@ -1372,6 +1373,113 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::UI::Controls::{
+        LVIR_BOUNDS, LVITEMW, LVM_GETITEMTEXTW, LVM_GETSUBITEMRECT, NMITEMACTIVATE, NM_CLICK,
+    };
+
+    #[test]
+    fn timer_list_shows_live_clocks_and_activates_the_clicked_rows_link() {
+        unsafe {
+            let owner = CreateWindowExW(
+                0,
+                windows_sys::core::w!("STATIC"),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!owner.is_null());
+            let mut ui = ReminderUi::new(owner);
+            let now = ui.now();
+            let reading = ui.state.add_timer(2);
+            let paused = ui.state.add_timer(1);
+            let first = &mut ui.state.timers[0];
+            first.name = "Leitura".to_owned();
+            first.hidden = true;
+            first.link = "https://example.com/read".to_owned();
+            first.toggle(now);
+            let second = &mut ui.state.timers[1];
+            second.hidden = true;
+            second.link = "file:///tmp/page".to_owned();
+            second.toggle(now);
+            second.toggle(now + Duration::from_secs(10));
+            ui.open_settings(OPEN_TIMER_SETTINGS, Language::Portuguese);
+            let settings = ui.timer_settings;
+            let list = GetDlgItem(settings, TIMER_LIST);
+            assert!(!list.is_null());
+            timer_list::select(list, 1);
+            let cell = |row, column| {
+                let mut text = [0u16; 64];
+                let mut item = LVITEMW {
+                    iSubItem: column,
+                    pszText: text.as_mut_ptr(),
+                    cchTextMax: text.len() as i32,
+                    ..Default::default()
+                };
+                let len = SendMessageW(list, LVM_GETITEMTEXTW, row, &mut item as *mut _ as isize);
+                String::from_utf16_lossy(&text[..len as usize])
+            };
+            ui.refresh_timer_list(Language::Portuguese, now + Duration::from_secs(15));
+            assert_eq!(cell(0, 0), "Leitura");
+            assert_eq!(cell(0, 1), "01:45");
+            assert_eq!(cell(1, 1), "00:50");
+            assert_eq!(cell(0, 2), "https://example.com/read");
+            assert_eq!(cell(1, 2), "");
+            ui.refresh_timer_list(Language::Portuguese, now + Duration::from_secs(20));
+            assert_eq!(cell(0, 1), "01:40");
+            assert_eq!(cell(1, 1), "00:50");
+            assert_eq!(timer_list::selected_id(list), Some(paused));
+            assert!(ui.timer_list_url(paused).is_none());
+
+            let mut bounds = RECT {
+                top: 2,
+                left: LVIR_BOUNDS as i32,
+                ..Default::default()
+            };
+            assert_ne!(
+                SendMessageW(list, LVM_GETSUBITEMRECT, 0, &mut bounds as *mut _ as isize),
+                0
+            );
+            let mut click = NMITEMACTIVATE {
+                hdr: windows_sys::Win32::UI::Controls::NMHDR {
+                    hwndFrom: list,
+                    idFrom: TIMER_LIST as usize,
+                    code: NM_CLICK,
+                },
+                ptAction: POINT {
+                    x: bounds.left + 8,
+                    y: bounds.top + 5,
+                },
+                ..Default::default()
+            };
+            SendMessageW(
+                settings,
+                WM_NOTIFY,
+                TIMER_LIST as usize,
+                &mut click as *mut _ as isize,
+            );
+            let mut message = MSG::default();
+            let command = super::super::REMINDER_COMMAND;
+            assert_ne!(
+                PeekMessageW(&mut message, owner, command, command, PM_REMOVE),
+                0
+            );
+            assert_eq!(message.wParam as i32, OPEN_LIST_LINK);
+            assert_eq!(message.lParam as u64, reading);
+            assert_eq!(
+                ui.timer_list_url(reading).map(|(_, url)| url).as_deref(),
+                Some("https://example.com/read")
+            );
+            DestroyWindow(settings);
+            DestroyWindow(owner);
+        }
+    }
 
     #[test]
     fn hydration_confirmation_expires_without_recording_another_drink() {

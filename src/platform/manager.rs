@@ -650,11 +650,10 @@ impl Manager {
                         }
                     }
                     Some(PageWindow::Returning(sent)) if now - sent < POSITION_TIMEOUT => (),
-                    Some(_) => {
-                        if ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) != 0 {
-                            self.page_windows.insert(id, PageWindow::Returning(now));
-                        }
+                    Some(_) if ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) != 0 => {
+                        self.page_windows.insert(id, PageWindow::Returning(now));
                     }
+                    Some(_) => (),
                 }
             }
         }

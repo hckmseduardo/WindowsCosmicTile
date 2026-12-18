@@ -18,6 +18,8 @@ public static class PagingDesktop {
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window,
+        System.Text.StringBuilder name, int capacity);
     [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
@@ -265,7 +267,19 @@ try {
     }
     Send-Keys '%{F4}'
     $null = Wait-Desktop 'close ninth window' { -not [PagingDesktop]::IsWindowVisible($windows[8]) }
-    Assert-Page 4 'focus returns to a visible tile after closing last window on its page'
+    $focusFailure = $null
+    try {
+        Assert-Page 4 'focus returns to a visible tile after closing last window on its page'
+    } catch {
+        $foreground = [PagingDesktop]::GetForegroundWindow()
+        $class = [Text.StringBuilder]::new(256)
+        [void][PagingDesktop]::GetClassName($foreground, $class, $class.Capacity)
+        $visible = @(Get-VisibleNotepads)
+        $focusFailure = "Closing the last tile left $($visible.Count) Notepad windows visible and foreground class '$class'."
+        Write-Output "FAIL $focusFailure"
+        if (-not $visible.Count) { throw }
+        Select-Window $visible[0]
+    }
 
     $toMinimize = [PagingDesktop]::GetForegroundWindow()
     if ($toMinimize -eq $original) { $toMinimize = @(Get-VisibleNotepads | Where-Object { $_ -ne $original })[0] }
@@ -288,6 +302,7 @@ try {
             @(Get-VisibleNotepads).Count -eq 7 -and [PagingDesktop]::IsIconic($toMinimize)
     }
     Write-Output 'PASS normal quit restores placement and preserves manual minimization'
+    if ($focusFailure) { throw $focusFailure }
 } finally {
     if ($tiler -and -not $tiler.HasExited) {
         if ($controller -ne [IntPtr]::Zero) {

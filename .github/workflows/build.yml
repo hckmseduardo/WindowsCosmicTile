@@ -10,13 +10,23 @@ on:
         description: 'Existing tag to rebuild and publish (leave empty for build only)'
         required: false
         type: string
+      desktop_run_id:
+        description: 'Successful PR CI run ID to reuse (leave empty for normal CI)'
+        required: false
+        type: string
+      run_desktop:
+        description: 'Run the GUI suite on the dedicated runner after verifying the package'
+        required: false
+        type: boolean
+        default: false
 concurrency:
-  group: windows-build-${{ github.ref }}
+  group: windows-${{ inputs.desktop_run_id != '' && 'desktop' || 'build' }}-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || (inputs.desktop_run_id == '' && !inputs.run_desktop)
     strategy:
       fail-fast: false
       matrix:
@@ -130,3 +140,92 @@ jobs:
               --title "WindowsCosmicTile $RELEASE_TAG" \
               --notes-file docs/RELEASE_NOTES.md --prerelease
           fi
+
+  desktop-package:
+    name: Verify existing windows PR package
+    if: github.event_name == 'workflow_dispatch' && (inputs.desktop_run_id != '' || inputs.run_desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source CI run and application revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.desktop_run_id }}
+          SOURCES_WORKFLOW: .github/workflows/build.yml
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]] || { echo 'Enter the numeric PR CI run ID.'; exit 1; }
+          test "$GITHUB_REF_NAME" = tester
+          test -z "$RELEASE_TAG" || { echo 'Desktop tests and release_tag are mutually exclusive.'; exit 1; }
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
+          jq -e --arg id "$GITHUB_REPOSITORY_ID" --arg branch "$GITHUB_REF_NAME" --arg workflow "$SOURCES_WORKFLOW" '
+            .status == "completed" and .conclusion == "success" and .event == "pull_request"
+            and .path == $workflow and .head_branch == $branch and (.head_repository.id | tostring) == $id
+            and any(.pull_requests[]; .base.ref == "main" and (.base.repo.id | tostring) == $id)
+          ' <<< "$run" >/dev/null || { echo 'Use successful CI from the same repository, tester branch and PR target main.'; exit 1; }
+          source_sha=$(jq -r .head_sha <<< "$run")
+          git merge-base --is-ancestor "$source_sha" HEAD
+          git diff --exit-code "$source_sha" HEAD -- . \
+            ':(exclude).github/workflows/build.yml' ':(exclude)tests/desktop/**' ':(exclude)docs/PAGING_VALIDATION.md'
+          printf 'Source CI run %s, PR head %s\n' "$SOURCE_RUN" "$source_sha" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-x64
+          path: incoming
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.desktop_run_id }}
+      - name: Verify package checksum and architecture
+        working-directory: incoming
+        shell: bash
+        run: |
+          exe=(WindowsCosmicTile-v*-windows-x64.exe)
+          test "${#exe[@]}" -eq 1
+          test -f "${exe[0]}.sha256"
+          sha256sum --check "${exe[0]}.sha256"
+          file "${exe[0]}" | grep -E 'PE32\+ executable.*x86-64'
+  desktop:
+    name: windows interactive desktop
+    needs: desktop-package
+    if: inputs.run_desktop && github.ref == 'refs/heads/tester'
+    runs-on: [self-hosted, Windows, X64, cosmictile-windows-desktop]
+    timeout-minutes: 15
+    concurrency:
+      group: cosmictile-windows-desktop
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-x64
+          path: incoming
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.desktop_run_id }}
+      - name: Run Windows desktop checks
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem incoming/WindowsCosmicTile-v*-windows-x64.exe)
+          if ($exe.Count -ne 1) { throw 'Expected one Windows x64 executable.' }
+          $expected = ((Get-Content -LiteralPath ($exe[0].FullName + '.sha256')) -split '\s+')[0]
+          if ((Get-FileHash -LiteralPath $exe[0].FullName).Hash -ne $expected) { throw 'Executable checksum mismatch.' }
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          ./tests/desktop/paging.ps1 -Executable $exe[0].FullName 2>&1 | Tee-Object evidence/desktop.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cosmictile-windows-desktop-evidence
+          path: evidence/desktop.log
+          if-no-files-found: ignore
+          retention-days: 14

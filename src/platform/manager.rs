@@ -20,6 +20,15 @@ use windows_sys::Win32::{
     },
 };
 
+unsafe fn foreground_owner(hwnd: HWND) -> Option<isize> {
+    let owner = GetAncestor(hwnd, GA_ROOTOWNER);
+    (!owner.is_null()).then_some(owner as isize)
+}
+
+unsafe fn visible_foreground(hwnd: HWND) -> bool {
+    !hwnd.is_null() && hwnd != GetShellWindow() && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0
+}
+
 const POSITION_TIMEOUT: Duration = Duration::from_secs(2);
 const POSITION_SETTLE_TIME: Duration = Duration::from_millis(300);
 
@@ -84,7 +93,9 @@ struct PageFocus {
     hwnd: HWND,
     pid: u32,
     display: String,
-    peers: Vec<isize>,
+    restoring: Vec<isize>,
+    displaced: HWND,
+    attempted_while_returning: Option<bool>,
     deadline: Instant,
 }
 
@@ -330,6 +341,13 @@ impl Manager {
         }
     }
     pub unsafe fn release_monitor(&mut self, key: &str) {
+        if self
+            .page_focus
+            .as_ref()
+            .is_some_and(|request| request.display == key)
+        {
+            self.page_focus = None;
+        }
         self.minimum_sizes
             .retain(|_, minimum| minimum.monitor != key);
         let ids: Vec<_> = self
@@ -396,8 +414,11 @@ impl Manager {
                 .collect::<Vec<_>>(),
         );
         let previous = self.layouts.clone();
-        let current_focus = self.focused_id();
-        let focused_owner = current_focus.map(|id| GetAncestor(id as HWND, GA_ROOTOWNER) as isize);
+        // A tray command can have a saved target. Page activation follows the
+        // real foreground, including the owner of a focused modal dialog.
+        let foreground = GetForegroundWindow();
+        let focused_owner = foreground_owner(foreground);
+        let current_focus = (!foreground.is_null()).then_some(foreground as isize);
         let mut discovered = windows();
         // Keep the foreground app (including the owner of a modal) on the initial page.
         if let Some(index) = discovered.iter().position(|w| Some(w.id) == focused_owner) {
@@ -412,7 +433,7 @@ impl Manager {
 
         let now = Instant::now();
         self.pending_transfers.expire(now);
-        let mut selected = self.reconcile_page_members(current_focus, focused_owner, now);
+        self.reconcile_page_members(now);
         let minimum_count = self.minimum_sizes.len();
         self.minimum_sizes.retain(|id, minimum| {
             self.originals
@@ -455,7 +476,6 @@ impl Manager {
             let Some(monitor) = self.monitors.iter().find(|m| m.id == key) else {
                 continue;
             };
-            let previously_managed = self.originals.contains_key(&window.id);
             if self
                 .originals
                 .get(&window.id)
@@ -477,33 +497,53 @@ impl Manager {
                 .filter(|id| pages.current().is_some_and(|tree| tree.contains(*id)))
                 .or(self.previous_focus);
             pages.insert(window.id, preferred, monitor.work, self.gap, &minimums);
-            if previously_managed && focused_owner == Some(window.id) {
-                pages.select_window(window.id);
-                selected = current_focus.map(|focus| (key, focus));
+        }
+        self.follow_foreground(foreground, focused_owner);
+        if !visible_foreground(foreground) && self.page_focus.is_none() {
+            // Closing the only window on a page can leave the shell in front.
+            // Focus a tile on the replacement page if Windows picked no window.
+            if let Some((key, id, closed_last_tile)) = self.previous_focus.and_then(|old| {
+                previous.iter().find_map(|(key, pages)| {
+                    let old_page = pages.current()?;
+                    let replacement = self.layouts.get(key)?;
+                    if !old_page.contains(old) || replacement.contains(old) {
+                        return None;
+                    }
+                    let closed_last_tile =
+                        old_page.ids().len() == 1 && IsWindowVisible(old as HWND) == 0;
+                    Some((
+                        key.clone(),
+                        *replacement.current()?.ids().first()?,
+                        closed_last_tile,
+                    ))
+                })
+            }) {
+                self.remember_page_focus(key, id, foreground);
+                let hwnd = id as HWND;
+                // Windows can deny a separate foreground request once its desktop
+                // has focus. Activate one parked tile as part of restoring it.
+                if closed_last_tile
+                    && self.page_windows.contains_key(&id)
+                    && IsIconic(hwnd) != 0
+                    && !visible_foreground(GetForegroundWindow())
+                    && ShowWindowAsync(hwnd, SW_RESTORE) != 0
+                {
+                    self.page_windows.insert(id, PageWindow::Returning(now));
+                }
             }
         }
-        if let Some((key, id)) = selected {
-            self.remember_page_focus(key, id);
-        }
-        reflow |= self.sync_page_windows(None);
-        self.finish_page_focus();
+        reflow |= self.sync_page_windows();
         if reflow || previous != self.layouts || old_monitors != self.monitors {
             self.apply();
         } else {
             self.repair_tile_positions();
         }
-        if current_focus.is_some_and(|id| self.windows.contains_key(&id)) {
-            self.previous_focus = current_focus;
+        if focused_owner.is_some_and(|id| self.windows.contains_key(&id)) {
+            self.previous_focus = focused_owner;
         }
         self.refresh_hint();
     }
-    unsafe fn reconcile_page_members(
-        &mut self,
-        current_focus: Option<isize>,
-        focused_owner: Option<isize>,
-        now: Instant,
-    ) -> Option<(String, isize)> {
-        let mut selected = None;
+    unsafe fn reconcile_page_members(&mut self, now: Instant) {
         let keys: Vec<_> = self.layouts.keys().cloned().collect();
         for key in keys {
             if !self.policy.enabled(&key) {
@@ -529,15 +569,8 @@ impl Manager {
                         .as_deref()
                         .is_none_or(|current| current == key);
                 if let Some(state) = parked {
-                    match *state {
-                        PageWindow::Minimizing(_) if iconic => *state = PageWindow::Minimized,
-                        PageWindow::Minimized | PageWindow::AwaitingActivation(_)
-                            if !iconic && focused_owner == Some(id) =>
-                        {
-                            pages.select_window(id);
-                            selected = current_focus.map(|focus| (key.clone(), focus));
-                        }
-                        _ => (),
+                    if matches!(state, PageWindow::Minimizing(_)) && iconic {
+                        *state = PageWindow::Minimized;
                     }
                 }
                 let on_display = self.windows.get(&id).is_some_and(|window| {
@@ -557,12 +590,49 @@ impl Manager {
                 }
             }
         }
-        selected
+    }
+
+    unsafe fn follow_foreground(&mut self, foreground: HWND, owner: Option<isize>) {
+        if let Some(request) = &mut self.page_focus {
+            if Instant::now() >= request.deadline || pid(request.hwnd) != request.pid {
+                self.page_focus = None;
+            } else if foreground == request.hwnd {
+                request.displaced = std::ptr::null_mut();
+                return;
+            } else if foreground == request.displaced
+                || !visible_foreground(foreground)
+                || owner.is_some_and(|id| {
+                    request.restoring.contains(&id) && self.page_windows.contains_key(&id)
+                })
+            {
+                return;
+            } else {
+                self.page_focus = None;
+            }
+        }
+        // Select after both pruning and insertion. This also handles a brand
+        // new foreground window and a focused tile transferred across displays.
+        let Some(id) =
+            owner.filter(|id| IsIconic(*id as HWND) == 0 || self.page_windows.contains_key(id))
+        else {
+            return;
+        };
+        if let Some((key, pages)) = self
+            .layouts
+            .iter_mut()
+            .find(|(_, pages)| pages.contains(id))
+        {
+            if !pages.current().is_some_and(|tree| tree.contains(id)) {
+                let key = key.clone();
+                pages.select_window(id);
+                self.remember_page_focus(key, foreground as isize, foreground);
+            }
+        }
     }
 
     /// Show the current page without focusing its other windows. Win32 queues
     /// cross-thread show requests, so retain ownership until each one settles.
-    unsafe fn sync_page_windows(&mut self, target: Option<isize>) -> bool {
+    unsafe fn sync_page_windows(&mut self) -> bool {
         let now = Instant::now();
         let mut returned = false;
         for pages in self.layouts.values() {
@@ -577,49 +647,61 @@ impl Manager {
                 }
                 let iconic = IsIconic(hwnd) != 0;
                 let state = self.page_windows.get(&id).copied();
-                if visible {
-                    match state {
-                        None => (),
-                        Some(
-                            PageWindow::Minimized
-                            | PageWindow::AwaitingActivation(_)
-                            | PageWindow::Returning(_),
-                        ) if !iconic => {
-                            // A restore can finish between EnumWindows and this
-                            // check. apply() can only position discovered windows.
-                            if self.windows.contains_key(&id) {
-                                self.page_windows.remove(&id);
-                                returned = true;
-                            }
-                        }
-                        Some(PageWindow::Returning(sent)) if now - sent < POSITION_TIMEOUT => (),
-                        Some(_) => {
-                            let cmd = if target == Some(id) {
-                                SW_RESTORE
-                            } else {
-                                SW_SHOWNOACTIVATE
-                            };
-                            if ShowWindowAsync(hwnd, cmd) != 0 {
-                                self.page_windows.insert(id, PageWindow::Returning(now));
-                            }
+                if !visible {
+                    continue;
+                }
+                match state {
+                    None => (),
+                    Some(
+                        PageWindow::Minimized
+                        | PageWindow::AwaitingActivation(_)
+                        | PageWindow::Returning(_),
+                    ) if !iconic => {
+                        // Restore may finish after EnumWindows. Wait until the
+                        // tile can also be positioned before dropping ownership.
+                        if self.windows.contains_key(&id) {
+                            self.page_windows.remove(&id);
+                            returned = true;
                         }
                     }
-                } else {
-                    match state {
-                        Some(PageWindow::Minimized) if !iconic => {
-                            // The shell can restore an Alt+Tab target before activating it.
-                            self.page_windows
-                                .insert(id, PageWindow::AwaitingActivation(now));
-                        }
-                        Some(PageWindow::AwaitingActivation(since))
-                            if now - since < POSITION_SETTLE_TIME => {}
-                        Some(PageWindow::Minimized) => (),
-                        Some(PageWindow::Minimizing(sent)) if now - sent < POSITION_TIMEOUT => (),
-                        None if iconic => (), // Already minimized by the user.
-                        _ => {
-                            if ShowWindowAsync(hwnd, SW_SHOWMINNOACTIVE) != 0 {
-                                self.page_windows.insert(id, PageWindow::Minimizing(now));
-                            }
+                    Some(PageWindow::Returning(sent)) if now - sent < POSITION_TIMEOUT => (),
+                    Some(_) if ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) != 0 => {
+                        self.page_windows.insert(id, PageWindow::Returning(now));
+                    }
+                    Some(_) => (),
+                }
+            }
+        }
+        self.finish_page_focus();
+        for pages in self.layouts.values() {
+            for (id, visible) in pages.members() {
+                // Read the live foreground again: another app can activate
+                // while we enumerate windows or while an incoming page shows.
+                let hwnd = id as HWND;
+                if visible
+                    || foreground_owner(GetForegroundWindow()) == Some(id)
+                    || self
+                        .originals
+                        .get(&id)
+                        .is_none_or(|original| original.pid != pid(hwnd))
+                {
+                    continue;
+                }
+                let iconic = IsIconic(hwnd) != 0;
+                match self.page_windows.get(&id).copied() {
+                    Some(PageWindow::Minimized) if !iconic => {
+                        // The shell may restore an Alt+Tab target before activating it.
+                        self.page_windows
+                            .insert(id, PageWindow::AwaitingActivation(now));
+                    }
+                    Some(PageWindow::AwaitingActivation(since))
+                        if now - since < POSITION_SETTLE_TIME => {}
+                    Some(PageWindow::Minimized) => (),
+                    Some(PageWindow::Minimizing(sent)) if now - sent < POSITION_TIMEOUT => (),
+                    None if iconic => (), // Already minimized by the user.
+                    _ => {
+                        if ShowWindowAsync(hwnd, SW_SHOWMINNOACTIVE) != 0 {
+                            self.page_windows.insert(id, PageWindow::Minimizing(now));
                         }
                     }
                 }
@@ -628,9 +710,9 @@ impl Manager {
         returned
     }
 
-    unsafe fn remember_page_focus(&mut self, display: String, id: isize) {
+    unsafe fn remember_page_focus(&mut self, display: String, id: isize, displaced: HWND) {
         let hwnd = id as HWND;
-        let peers = self
+        let restoring = self
             .layouts
             .get(&display)
             .and_then(Pages::current)
@@ -642,35 +724,49 @@ impl Manager {
             hwnd,
             pid: pid(hwnd),
             display,
-            peers,
-            deadline: Instant::now() + Duration::from_millis(650),
+            restoring,
+            displaced,
+            attempted_while_returning: None,
+            deadline: Instant::now() + POSITION_TIMEOUT,
         });
     }
 
     unsafe fn finish_page_focus(&mut self) {
-        let Some(request) = self.page_focus.take() else {
+        let Some(request) = &mut self.page_focus else {
             return;
         };
-        if Instant::now() >= request.deadline || pid(request.hwnd) != request.pid {
-            return;
-        }
+        let owner = foreground_owner(request.hwnd);
         let Some(tree) = self.layouts.get(&request.display).and_then(Pages::current) else {
+            self.page_focus = None;
             return;
         };
-        if !tree.contains(GetAncestor(request.hwnd, GA_ROOTOWNER) as isize) {
-            return;
-        }
-        if tree
-            .ids()
-            .iter()
-            .any(|id| self.page_windows.contains_key(id))
-        {
-            self.page_focus = Some(request);
+        if !owner.is_some_and(|id| tree.contains(id)) || pid(request.hwnd) != request.pid {
+            self.page_focus = None;
             return;
         }
         let foreground = GetForegroundWindow();
-        if foreground != request.hwnd && request.peers.contains(&(foreground as isize)) {
+        let returning = tree
+            .ids()
+            .iter()
+            .any(|id| self.page_windows.contains_key(id));
+        if foreground == request.hwnd {
+            request.displaced = std::ptr::null_mut();
+            if !returning {
+                self.page_focus = None;
+            }
+        } else if visible_foreground(request.hwnd)
+            && request.attempted_while_returning != Some(returning)
+            && (foreground == request.displaced
+                || !visible_foreground(foreground)
+                || foreground_owner(foreground).is_some_and(|id| request.restoring.contains(&id)))
+        {
             focus(request.hwnd as isize);
+            request.attempted_while_returning = Some(returning);
+            if !returning
+                && (GetForegroundWindow() == request.hwnd || Instant::now() >= request.deadline)
+            {
+                self.page_focus = None;
+            }
         }
     }
 
@@ -683,15 +779,8 @@ impl Manager {
             return;
         };
         self.set_resize(false);
-        self.sync_page_windows(Some(id));
-        if self
-            .originals
-            .get(&id)
-            .is_some_and(|original| original.pid == pid(id as HWND))
-        {
-            self.remember_page_focus(key.to_string(), id);
-            focus(id);
-        }
+        self.remember_page_focus(key.to_owned(), id, GetForegroundWindow());
+        self.sync_page_windows();
         self.apply();
     }
 
@@ -729,9 +818,9 @@ impl Manager {
         if let Some(pages) = self.layouts.get_mut(key) {
             pages.set_layout(layout, owner, work, self.gap, &minimums);
             if let Some(id) = target.filter(|_| owner.is_some_and(|id| pages.contains(id))) {
-                self.remember_page_focus(key.to_owned(), id);
+                self.remember_page_focus(key.to_owned(), id, GetForegroundWindow());
             }
-            self.sync_page_windows(None);
+            self.sync_page_windows();
             self.apply();
         }
     }
@@ -1170,6 +1259,7 @@ impl Manager {
             .request(id, destination.id, std::time::Instant::now());
         // Do not rescan immediately: SWP_ASYNCWINDOWPOS queues the move on the
         // target thread. Rejoin only after observing its destination (or timeout).
+        self.sync_page_windows();
         self.apply();
         focus(id);
     }

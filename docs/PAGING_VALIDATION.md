@@ -1,0 +1,9 @@
+# Window paging desktop checks
+
+Run on a signed-in Windows desktop with the build from the PR. Record the Windows version and CPU architecture, build revision, display arrangement and scaling, and results.
+
+1. Start with tiling off and open an empty Notepad window. Enable **Automatic** tiling on its display. Add Paint, File Explorer, WordPad or another editor, and PowerShell ISE. Open additional windows in those apps until there are nine in total, pausing after each. Check that every page contains at most four eligible windows. Opening the fifth and ninth in the foreground should show their pages. Verify keyboard input goes to the window that opened.
+2. Press **Ctrl + Alt + Page Up/Down** and use the tray menu to wrap in both directions. At nine windows, expect groups of four, four, and one. Resize or swap some tiles, return to their page, and compare the positions. Repeat page changes and check that the visible group and input focus settle.
+3. Select a specific parked window in the Windows **Alt + Tab** switcher and then select a different parked window from the taskbar. Verify the selected window receives input on its page in each case. Open the Notepad **Open** dialog and Character Map. Check that both stay floating and consume no tile.
+4. Close the only visible tile on a page. Check that another page appears with a visible foreground window when no other application was selected. Move a tile, then repeat with a second display. Drag across displays and use the transfer shortcut. Verify that the source and destination update independently. Repeat with the destination's tiling disabled.
+5. Manually minimize a visible tile. Toggle tiling off, then repeat with normal quit. Verify that tiled and parked windows recover their saved placements and the window minimized by the user stays minimized.

@@ -96,7 +96,7 @@ Extra windows move to other pages. The focused tile stays visible when you chang
 
 To exchange two tiles on the visible page, focus one and choose a swap direction in **Window positions**, or press **Ctrl + Alt + Shift + an arrow key**. Each page keeps its arrangement as you navigate.
 
-- Select a window with **Alt + Tab** or the taskbar to show its page. Windows on other pages stay minimized and keep running.
+- Opening an eligible window in the foreground or selecting one with **Alt + Tab** or the taskbar shows its page. Windows on other pages stay minimized and keep running.
 - Press **Ctrl + Alt + Page Down** for the next page or **Ctrl + Alt + Page Up** for the previous one. The shortcuts wrap in both directions. The tray also shows each display’s page number and has both commands.
 - **Ctrl + Alt + arrow** continues to focus the nearest window in that direction. From a tiled window with no directional neighbor, it continues to the next or previous page.
 - Floating windows and dialogs are outside the page limit. Disabling tiling or quitting normally brings back windows parked by CosmicTile. Windows you minimized yourself stay minimized.

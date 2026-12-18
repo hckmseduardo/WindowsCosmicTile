@@ -196,7 +196,7 @@ pub unsafe fn set_frame(id: isize, frame: Rect, mode: PositionMode) -> PositionS
     if IsZoomed(hwnd) != 0 {
         // Wait for restoration before measuring nonclient borders: maximized
         // offsets differ from normal-window offsets.
-        return if ShowWindowAsync(hwnd, SW_RESTORE) != 0 {
+        return if ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) != 0 {
             PositionStatus::Restoring
         } else {
             PositionStatus::Failed

@@ -32,6 +32,7 @@ thread_local! {
     static STATE: RefCell<Option<Manager>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = const { Cell::new(null_mut()) };
     static TICKS: Cell<u32> = const { Cell::new(0) };
+    static REFRESH_QUEUED: Cell<bool> = const { Cell::new(false) };
 }
 fn with_state(operation: impl FnOnce(&mut Manager)) {
     STATE.with(|state| {
@@ -616,10 +617,18 @@ unsafe extern "system" fn event_hook(
     with_state(|s| s.reminders.remember_foreground(foreground));
     OWNER.with(|owner| {
         if !owner.get().is_null() {
-            PostMessageW(owner.get(), REFRESH, 0, 0);
+            queue_refresh(owner.get());
         }
     });
 }
+unsafe fn queue_refresh(hwnd: HWND) {
+    REFRESH_QUEUED.with(|queued| {
+        if !queued.get() {
+            queued.set(PostMessageW(hwnd, REFRESH, 0, 0) != 0);
+        }
+    });
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_TIMER if w == 2 => {
@@ -682,10 +691,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         WM_DISPLAYCHANGE => {
             with_state(|s| s.reminders.display_changed(s.language));
-            PostMessageW(hwnd, REFRESH, 0, 0);
+            queue_refresh(hwnd);
             0
         }
         REFRESH => {
+            REFRESH_QUEUED.with(|queued| queued.set(false));
             with_state(|s| {
                 s.reconcile();
                 tray(s, NIM_MODIFY);

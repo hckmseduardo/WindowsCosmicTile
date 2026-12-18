@@ -200,11 +200,13 @@ try {
     Assert-Page 4 'previous page'
     Send-Keys '^%{PGUP}'
     Assert-Page 4 'return to first page'
-    foreach ($window in $firstFrames.Keys) {
-        if (-not (Test-Shown $window) -or (Get-FrameKey $window) -ne $firstFrames[$window]) {
-            throw 'First page did not retain its layout.'
-        }
+    $null = Wait-Desktop 'first page returns to its original tile frames' {
+        $different = @($firstFrames.Keys | Where-Object {
+            -not (Test-Shown $_) -or (Get-FrameKey $_) -ne $firstFrames[$_]
+        })
+        $different.Count -eq 0
     }
+    Write-Output 'PASS first page retains its layout'
 
     Send-Keys '^%{PGDN}'
     Assert-Page 4 'advance from first to second page again'

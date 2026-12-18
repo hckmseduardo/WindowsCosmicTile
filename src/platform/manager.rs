@@ -502,19 +502,34 @@ impl Manager {
         if !visible_foreground(foreground) && self.page_focus.is_none() {
             // Closing the only window on a page can leave the shell in front.
             // Focus a tile on the replacement page if Windows picked no window.
-            if let Some((key, id)) = self.previous_focus.and_then(|old| {
+            if let Some((key, id, closed_last_tile)) = self.previous_focus.and_then(|old| {
                 previous.iter().find_map(|(key, pages)| {
-                    if !pages.current().is_some_and(|tree| tree.contains(old)) {
-                        return None;
-                    }
+                    let old_page = pages.current()?;
                     let replacement = self.layouts.get(key)?;
-                    if replacement.contains(old) {
+                    if !old_page.contains(old) || replacement.contains(old) {
                         return None;
                     }
-                    Some((key.clone(), *replacement.current()?.ids().first()?))
+                    let closed_last_tile =
+                        old_page.ids().len() == 1 && IsWindowVisible(old as HWND) == 0;
+                    Some((
+                        key.clone(),
+                        *replacement.current()?.ids().first()?,
+                        closed_last_tile,
+                    ))
                 })
             }) {
                 self.remember_page_focus(key, id, foreground);
+                let hwnd = id as HWND;
+                // Windows can deny a separate foreground request once its desktop
+                // has focus. Activate one parked tile as part of restoring it.
+                if closed_last_tile
+                    && self.page_windows.contains_key(&id)
+                    && IsIconic(hwnd) != 0
+                    && !visible_foreground(GetForegroundWindow())
+                    && ShowWindowAsync(hwnd, SW_RESTORE) != 0
+                {
+                    self.page_windows.insert(id, PageWindow::Returning(now));
+                }
             }
         }
         reflow |= self.sync_page_windows();

@@ -151,6 +151,7 @@ $settings = New-Item -ItemType Directory -Force (Join-Path $work 'profile/Window
 'auto_updates=false' | Set-Content (Join-Path $settings.FullName 'settings.conf')
 $windows = [Collections.Generic.List[IntPtr]]::new()
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
+$failures = [Collections.Generic.List[string]]::new()
 $tiler = $null
 $controller = [IntPtr]::Zero
 $original = [IntPtr]::Zero
@@ -205,8 +206,16 @@ try {
         }
     }
 
-    Select-Window $windows[8]
-    Assert-Page 1 'restoring a parked window activates its page' $windows[8]
+    try {
+        Select-Window $windows[8]
+        Assert-Page 1 'restoring a parked window activates its page' $windows[8]
+    } catch {
+        $failures.Add("Directly selecting the parked ninth window did not activate its page. $_")
+        Write-Output "FAIL $($failures[-1])"
+        Select-Window $original
+        Send-Keys '^%{PGUP}'
+        Assert-Page 1 'previous page wraps to the last page' $windows[8]
+    }
     Send-Keys '^o'
     $dialog = Wait-Desktop 'open Notepad file dialog' {
         $popup = [PagingDesktop]::GetLastActivePopup($windows[8])
@@ -267,7 +276,6 @@ try {
     }
     Send-Keys '%{F4}'
     $null = Wait-Desktop 'close ninth window' { -not [PagingDesktop]::IsWindowVisible($windows[8]) }
-    $focusFailure = $null
     try {
         Assert-Page 4 'focus returns to a visible tile after closing last window on its page'
     } catch {
@@ -275,8 +283,8 @@ try {
         $class = [Text.StringBuilder]::new(256)
         [void][PagingDesktop]::GetClassName($foreground, $class, $class.Capacity)
         $visible = @(Get-VisibleNotepads)
-        $focusFailure = "Closing the last tile left $($visible.Count) Notepad windows visible and foreground class '$class'."
-        Write-Output "FAIL $focusFailure"
+        $failures.Add("Closing the last tile left $($visible.Count) Notepad windows visible and foreground class '$class'.")
+        Write-Output "FAIL $($failures[-1])"
         if (-not $visible.Count) { throw }
         Select-Window $visible[0]
     }
@@ -302,7 +310,7 @@ try {
             @(Get-VisibleNotepads).Count -eq 7 -and [PagingDesktop]::IsIconic($toMinimize)
     }
     Write-Output 'PASS normal quit restores placement and preserves manual minimization'
-    if ($focusFailure) { throw $focusFailure }
+    if ($failures.Count) { throw ($failures -join ' ') }
 } finally {
     if ($tiler -and -not $tiler.HasExited) {
         if ($controller -ne [IntPtr]::Zero) {

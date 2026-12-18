@@ -214,7 +214,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.desktop_run_id }}
       - name: Run Windows desktop checks
-        shell: pwsh
+        shell: powershell
         run: |
           $exe = @(Get-ChildItem incoming/WindowsCosmicTile-v*-windows-x64.exe)
           if ($exe.Count -ne 1) { throw 'Expected one Windows x64 executable.' }

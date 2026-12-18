@@ -253,13 +253,32 @@ try {
         Place-Window $paintWindow $screens[1]
         $paintBefore = Get-FrameKey $paintWindow
         Send-Keys '^%t'
-        $null = Wait-Desktop 'second display tiling' { (Get-FrameKey $paintWindow) -ne $paintBefore }
-        Select-Window $original
-        $paintTiled = Get-FrameKey $paintWindow
+        $secondDisplayWindows = @($paintWindow, $windows[8])
+        $null = Wait-Desktop 'second display tiling' {
+            (Get-FrameKey $paintWindow) -ne $paintBefore -and
+                @($secondDisplayWindows | Where-Object {
+                    (Test-Shown $_) -and [Windows.Forms.Screen]::FromHandle($_).DeviceName -eq $screens[1].DeviceName
+                }).Count -eq 2
+        }
+        # Let the second layout settle before measuring it or turning a page elsewhere.
+        Start-Sleep -Milliseconds 2000
+        $secondaryFrames = @{}
+        foreach ($window in $secondDisplayWindows) { $secondaryFrames[$window] = Get-FrameKey $window }
+        $primaryBefore = @(Get-VisibleNotepads | Where-Object { $_ -ne $windows[8] })
+        if ($primaryBefore.Count -ne 4) { throw 'Expected four Notepad windows on the first display.' }
+        Select-Window $primaryBefore[0]
         Send-Keys '^%{PGDN}'
-        Start-Sleep -Milliseconds 1100
-        if ((Get-FrameKey $paintWindow) -ne $paintTiled -or -not (Test-Shown $paintWindow)) {
-            throw 'Paging on the first display changed Paint on the second display.'
+        $null = Wait-Desktop 'first display changes pages independently' {
+            $primaryAfter = @(Get-VisibleNotepads | Where-Object { $_ -ne $windows[8] })
+            $primaryAfter.Count -eq 4 -and [PagingDesktop]::GetForegroundWindow() -in $primaryAfter -and
+                @($primaryAfter | Where-Object { $_ -in $primaryBefore }).Count -eq 0
+        }
+        Start-Sleep -Milliseconds 550
+        foreach ($window in $secondDisplayWindows) {
+            $frame = Get-FrameKey $window
+            if (-not (Test-Shown $window) -or $frame -ne $secondaryFrames[$window]) {
+                throw "Paging on the first display changed a window on the second display ($($secondaryFrames[$window]) to $frame)."
+            }
         }
         Write-Output 'PASS paging leaves the other display unchanged'
         Select-Window $windows[8]
@@ -269,6 +288,10 @@ try {
                 [Windows.Forms.Screen]::FromHandle($windows[8]).DeviceName -eq $screens[0].DeviceName
         }
         Assert-Page 1 'transfer back activates the destination page' $windows[8]
+        # Leave only Notepad as a focus candidate for the last-tile close check.
+        [void][PagingDesktop]::PostMessage($paintWindow, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+        $null = Wait-Desktop 'Paint closed' { -not (Test-Shown $paintWindow) }
+        Select-Window $windows[8]
     }
     Send-Keys '%{F4}'
     $null = Wait-Desktop 'close ninth window' { -not [PagingDesktop]::IsWindowVisible($windows[8]) }

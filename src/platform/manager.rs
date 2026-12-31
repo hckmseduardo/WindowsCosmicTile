@@ -1,7 +1,8 @@
-use super::{desktop::*, hotkeys, indicator::Indicator};
+use super::{cluster_overlay::ClusterOverlay, desktop::*, hotkeys, indicator::Indicator};
 use cosmitile::{
     core::{neighbor, neighbor_from, Axis, MonitorState, Rect, Size, Transfers},
     i18n::Language,
+    motion::{reduced_motion_from_system, should_animate, FrameTween, MotionPlan},
     pages::{PageLayout, Pages},
 };
 use std::{
@@ -42,6 +43,11 @@ struct TilePosition {
     pid: u32,
     repaired_from: Option<Rect>,
     refused: Option<Rect>,
+}
+struct WindowMotion {
+    tween: FrameTween,
+    started: Instant,
+    restore: bool,
 }
 impl TilePosition {
     fn repair_if_drifted(&mut self, window: &Window) -> bool {
@@ -112,6 +118,9 @@ pub struct Manager {
     pub command_target: Option<isize>,
     pub hint: Indicator,
     layout_overlay: super::layout_overlay::LayoutOverlay,
+    cluster_overlay: ClusterOverlay,
+    motions: BTreeMap<isize, WindowMotion>,
+    restore_jobs: BTreeMap<isize, (Original, bool)>,
     pub hint_enabled: bool,
     pub resize: bool,
     pub gap: i32,
@@ -159,6 +168,9 @@ impl Manager {
             command_target: None,
             hint: Indicator::new(),
             layout_overlay: super::layout_overlay::LayoutOverlay::new(hwnd),
+            cluster_overlay: ClusterOverlay::new(),
+            motions: BTreeMap::new(),
+            restore_jobs: BTreeMap::new(),
             hint_enabled: true,
             resize: false,
             gap: 10,
@@ -314,7 +326,7 @@ impl Manager {
         let previous = self.policy.enabled(&key);
         self.policy.toggle(key.clone());
         if previous {
-            self.release_monitor(&key);
+            self.release_monitor(&key, false);
         }
         self.set_resize(false);
         self.reconcile();
@@ -323,13 +335,13 @@ impl Manager {
     pub unsafe fn toggle_all(&mut self) {
         let connected: Vec<_> = self.monitors.iter().map(|m| m.id.clone()).collect();
         if connected.iter().all(|key| self.policy.enabled(key)) {
-            self.restore_all();
+            self.restore_all_with(false);
         } else {
             self.policy.toggle_all(&connected);
             self.reconcile();
         }
     }
-    pub unsafe fn release_monitor(&mut self, key: &str) {
+    pub unsafe fn release_monitor(&mut self, key: &str, instant: bool) {
         self.minimum_sizes
             .retain(|_, minimum| minimum.monitor != key);
         let ids: Vec<_> = self
@@ -346,45 +358,84 @@ impl Manager {
         }
         for id in ids {
             self.pending_positions.remove(&id);
-            if let Some(original) = self.originals.remove(&id) {
+            self.motions.remove(&id);
+            if let Some(original) = self.originals.get(&id).cloned() {
                 let parked = self.page_windows.remove(&id).is_some();
                 let hwnd = id as HWND;
                 let same_display = monitor_id(hwnd)
                     .as_deref()
                     .map_or_else(|| IsIconic(hwnd) != 0, |current| current == key);
                 if same_display && self.monitors.iter().any(|monitor| monitor.id == key) {
-                    restore(id, &original, &self.monitors, parked);
+                    if instant
+                        || parked
+                        || !should_animate(reduced_motion_from_system(client_area_animation()))
+                        || IsZoomed(hwnd) != 0
+                    {
+                        self.originals.remove(&id);
+                        restore(id, &original, &self.monitors, parked);
+                    } else if let Some(from) = visible_frame(hwnd) {
+                        let to = Self::original_visible_target(&original);
+                        self.restore_jobs.insert(id, (original, parked));
+                        self.motions.insert(
+                            id,
+                            WindowMotion {
+                                tween: FrameTween { id, from, to },
+                                started: Instant::now(),
+                                restore: true,
+                            },
+                        );
+                    } else {
+                        self.originals.remove(&id);
+                        restore(id, &original, &self.monitors, parked);
+                    }
                 } else if parked && pid(id as HWND) == original.pid {
                     // Windows may already have moved the window off an unplugged display.
+                    self.originals.remove(&id);
                     ShowWindowAsync(id as HWND, SW_SHOWNOACTIVATE);
+                } else {
+                    self.originals.remove(&id);
                 }
             }
             self.floating.remove(&id);
         }
+        self.arm_motion_timer();
+        self.refresh_cluster_overlay();
     }
     pub unsafe fn restore_all(&mut self) {
+        self.restore_all_with(true);
+    }
+    unsafe fn restore_all_with(&mut self, instant: bool) {
         self.set_resize(false);
         self.pending_positions.clear();
         self.tile_positions.clear();
         self.minimum_sizes.clear();
         self.pending_transfers = Transfers::default();
+        if instant {
+            self.motions.clear();
+            self.restore_jobs.clear();
+        }
         let owners: BTreeSet<_> = self
             .originals
             .values()
             .map(|original| original.monitor.clone())
             .collect();
         for key in owners {
-            self.release_monitor(&key);
+            self.release_monitor(&key, instant);
         }
         self.layouts.clear();
         self.policy.active.clear();
         self.hint.hide();
+        if instant {
+            self.cluster_overlay.hide();
+        }
     }
     pub unsafe fn reconcile(&mut self) {
         if GetAsyncKeyState(1) < 0 {
             self.page_focus = None;
+            self.refresh_cluster_overlay();
             return;
         }
+        self.tick_motions();
         let mut reflow = self.retry_positions();
         let old_monitors = self.monitors.clone();
         self.monitors = monitors();
@@ -496,6 +547,7 @@ impl Manager {
             self.previous_focus = current_focus;
         }
         self.refresh_hint();
+        self.refresh_cluster_overlay();
     }
     unsafe fn reconcile_page_members(
         &mut self,
@@ -507,7 +559,7 @@ impl Manager {
         let keys: Vec<_> = self.layouts.keys().cloned().collect();
         for key in keys {
             if !self.policy.enabled(&key) {
-                self.release_monitor(&key);
+                self.release_monitor(&key, true);
                 continue;
             }
             let Some(pages) = self.layouts.get_mut(&key) else {
@@ -775,6 +827,9 @@ impl Manager {
         true
     }
     unsafe fn repair_tile_positions(&mut self) {
+        if !self.motions.is_empty() {
+            return;
+        }
         // Recheck windows that move after placement settles. Skip the same
         // off-tile frame after a repair attempt to avoid fighting the app.
         let requests: Vec<_> = self
@@ -782,8 +837,10 @@ impl Manager {
             .iter_mut()
             .filter_map(|(id, tile)| {
                 let window = self.windows.get(id)?;
-                (!self.pending_positions.contains_key(id) && tile.repair_if_drifted(window))
-                    .then_some((*id, tile.frame, window.frame))
+                (!self.pending_positions.contains_key(id)
+                    && !self.motions.contains_key(id)
+                    && tile.repair_if_drifted(window))
+                .then_some((*id, tile.frame, window.frame))
             })
             .collect();
         for (id, frame, actual) in requests {
@@ -798,14 +855,16 @@ impl Manager {
     unsafe fn retry_positions(&mut self) -> bool {
         let now = Instant::now();
         let mut reflow = false;
+        let moving: BTreeSet<_> = self.motions.keys().copied().collect();
         self.pending_positions.retain(|id, request| {
             let hwnd = *id as HWND;
-            if pid(hwnd) != request.pid
+            if moving.contains(id)
+                || pid(hwnd) != request.pid
                 || IsWindowVisible(hwnd) == 0
                 || IsIconic(hwnd) != 0
                 || is_cloaked(hwnd)
             {
-                return false;
+                return moving.contains(id);
             }
             let tile = match request.kind {
                 PositionKind::Tile => self.tile_positions.get_mut(id),
@@ -987,15 +1046,153 @@ impl Manager {
             let needs_position = self.pending_positions.contains_key(&id)
                 || IsZoomed(id as HWND) != 0
                 || actual.is_none_or(|actual| !frame.matches_placement(actual));
-            if needs_position && !self.queue_position(id, frame, PositionKind::Tile) {
+            let animate = needs_position
+                && should_animate(reduced_motion_from_system(client_area_animation()))
+                && IsZoomed(id as HWND) == 0
+                && actual.is_some();
+            if animate {
+                let from = actual.unwrap_or(known_frame);
+                self.restore_jobs.remove(&id);
+                self.pending_positions.remove(&id);
+                self.motions.insert(
+                    id,
+                    WindowMotion {
+                        tween: FrameTween {
+                            id,
+                            from,
+                            to: frame,
+                        },
+                        started: Instant::now(),
+                        restore: false,
+                    },
+                );
+            } else if needs_position && !self.queue_position(id, frame, PositionKind::Tile) {
                 tile.refused = Some(actual.unwrap_or(known_frame));
+            } else {
+                self.motions.remove(&id);
             }
             self.tile_positions.insert(id, tile);
         }
         self.pending_positions.retain(|id, request| {
             request.kind == PositionKind::Transfer || self.tile_positions.contains_key(id)
         });
+        self.motions
+            .retain(|id, motion| motion.restore || self.tile_positions.contains_key(id));
+        self.arm_motion_timer();
+        self.tick_motions();
         self.refresh_hint();
+        self.refresh_cluster_overlay();
+    }
+
+    unsafe fn arm_motion_timer(&self) {
+        if self.motions.is_empty() {
+            KillTimer(self.hwnd, 3);
+        } else {
+            SetTimer(self.hwnd, 3, 16, None);
+        }
+    }
+
+    pub unsafe fn tick_motions(&mut self) {
+        if self.motions.is_empty() {
+            return;
+        }
+        if GetAsyncKeyState(1) < 0 {
+            return;
+        }
+        let now = Instant::now();
+        let ids: Vec<_> = self.motions.keys().copied().collect();
+        let mut finished = Vec::new();
+        for id in ids {
+            let Some(motion) = self.motions.get(&id) else {
+                continue;
+            };
+            let elapsed = now.saturating_duration_since(motion.started);
+            let plan = MotionPlan::new(vec![motion.tween], false);
+            let frame = plan.frames_at(elapsed)[0].1;
+            let restore = motion.restore;
+            let target = motion.tween.to;
+            let done = plan.finished(elapsed);
+            match set_frame_step(id, frame) {
+                PositionStatus::Failed => finished.push((id, restore, target)),
+                PositionStatus::Restoring => (),
+                PositionStatus::Queued => {
+                    if done {
+                        finished.push((id, restore, target));
+                    }
+                }
+            }
+        }
+        for (id, restoring, target) in finished {
+            self.motions.remove(&id);
+            if restoring {
+                if let Some((original, parked)) = self.restore_jobs.remove(&id) {
+                    self.originals.remove(&id);
+                    restore(id, &original, &self.monitors, parked);
+                }
+            } else {
+                let _ = self.queue_position(id, target, PositionKind::Tile);
+            }
+        }
+        self.arm_motion_timer();
+        self.refresh_cluster_overlay();
+        self.refresh_hint();
+    }
+
+    unsafe fn refresh_cluster_overlay(&mut self) {
+        let mut groups: Vec<Vec<Rect>> = Vec::new();
+        let mut sample: HWND = std::ptr::null_mut();
+        for monitor in &self.monitors {
+            if !self.policy.enabled(&monitor.id) {
+                continue;
+            }
+            let mut frames = Vec::new();
+            if let Some(pages) = self.layouts.get(&monitor.id) {
+                for (id, visible) in pages.members() {
+                    if !visible || self.page_windows.contains_key(&id) {
+                        continue;
+                    }
+                    if let Some(frame) = visible_frame(id as HWND) {
+                        frames.push(frame);
+                        if sample.is_null() {
+                            sample = id as HWND;
+                        }
+                    }
+                }
+            }
+            if !frames.is_empty() {
+                groups.push(frames);
+            }
+        }
+        let mut restoring = Vec::new();
+        for (id, (original, _)) in &self.restore_jobs {
+            if let Some(frame) = visible_frame(*id as HWND) {
+                restoring.push((original.monitor.clone(), frame, *id));
+            }
+        }
+        for monitor in &self.monitors {
+            let frames: Vec<_> = restoring
+                .iter()
+                .filter(|(key, _, _)| key == &monitor.id)
+                .map(|(_, frame, id)| {
+                    if sample.is_null() {
+                        sample = *id as HWND;
+                    }
+                    *frame
+                })
+                .collect();
+            if !frames.is_empty() {
+                groups.push(frames);
+            }
+        }
+        if groups.is_empty() {
+            self.cluster_overlay.hide();
+        } else {
+            self.cluster_overlay.show_groups(&groups, sample);
+        }
+    }
+
+    fn original_visible_target(original: &Original) -> Rect {
+        original.raw_frame
     }
     pub unsafe fn current(&self) -> Option<(isize, String)> {
         let id = self.focused_id()?;
@@ -1130,6 +1327,7 @@ impl Manager {
             }
             self.pending_positions.remove(&id);
             self.tile_positions.remove(&id);
+            self.motions.remove(&id);
             self.floating.insert(id);
             if let Some(pages) = self.layouts.get_mut(&key) {
                 pages.remove(id);
@@ -1176,7 +1374,9 @@ impl Manager {
     pub unsafe fn destroy(&mut self) {
         self.restore_all();
         hotkeys::unregister(self.hwnd);
+        KillTimer(self.hwnd, 3);
         self.hint.destroy();
+        self.cluster_overlay.destroy();
         self.save_settings();
     }
 }

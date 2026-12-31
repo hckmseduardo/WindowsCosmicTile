@@ -33,6 +33,7 @@ The ARM64 file is built for `aarch64-pc-windows-msvc`; it is not a renamed x64 e
 | **Independent display switches** | Tile one monitor while leaving another floating. New monitors start off. |
 | **Automatic placement** | Horizontal/vertical splits, previous-focus placement, and preference for larger regions when a focused tile is crowded. |
 | **Active-window hint** | A transparent, nonactivating outline follows the focused managed window, with cyan, violet and orange colors. |
+| **Tile motion and cluster chrome** | Managed windows ease between their current frames and the computed tiles in about 0.7 seconds. A click-through overlay draws a rounded outline and, while windows are close, bridges between facing edges. The windows themselves stay rectangular. |
 | **Keyboard layout control** | Focus, swap, resize, rotate a split, float a window and transfer it between displays. |
 | **Dialogs stay floating** | Owned modal windows, Save/Open dialog classes, tool windows and fixed-size auxiliary windows are excluded structurally. |
 | **Native tray controls** | Notification-area menu, per-display checkmarks, gap controls and keyboard help. |
@@ -217,7 +218,10 @@ The portable engine can also be tested on macOS/Linux with `cargo test`; the app
 | `src/i18n.rs` | English canonical UI keys and French/Portuguese translations |
 | `src/platform/desktop.rs` | Window discovery, work areas, DWM bounds, placement and restoration |
 | `src/platform/manager.rs` | Reconciliation, commands, settings and per-monitor lifecycle |
+| `src/motion.rs` | Portable ease-out interpolation for tile and restore frames |
+| `src/overlay.rs` | Portable cluster outline and proximity-bridge geometry |
 | `src/platform/indicator.rs` | Click-through outline window and GDI region ownership |
+| `src/platform/cluster_overlay.rs` | Click-through decorative outline and bridges around tiled rectangles |
 | `src/platform/hotkeys.rs` | Permanent and temporary global hotkeys |
 | `src/platform/mod.rs` | Win32 message loop, tray menu and focus-event hook |
 

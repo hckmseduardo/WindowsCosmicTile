@@ -1,5 +1,6 @@
 //! Win32 UI thread, notification icon, hotkeys and window event delivery.
 mod cleanup;
+mod cluster_overlay;
 mod desktop;
 mod hotkeys;
 mod indicator;
@@ -624,6 +625,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     match message {
         WM_TIMER if w == 2 => {
             with_state(check_if_due);
+            0
+        }
+        WM_TIMER if w == 3 => {
+            with_state(|s| s.tick_motions());
             0
         }
         WM_TIMER => {

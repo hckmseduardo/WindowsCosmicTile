@@ -37,7 +37,7 @@ pub struct Window {
 #[derive(Clone)]
 pub struct Original {
     pub placement: WINDOWPLACEMENT,
-    raw_frame: Rect,
+    pub(crate) raw_frame: Rect,
     pub pid: u32,
     pub monitor: String,
 }
@@ -188,7 +188,28 @@ pub enum PositionMode {
     Standard,
     CorrectTile,
 }
+pub unsafe fn client_area_animation() -> bool {
+    // SPI_GETCLIENTAREAANIMATION. Missing system data leaves animation on.
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut enabled: BOOL = 1;
+    if SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) == 0 {
+        return true;
+    }
+    enabled != 0
+}
 pub unsafe fn set_frame(id: isize, frame: Rect, mode: PositionMode) -> PositionStatus {
+    set_frame_with(id, frame, mode, true)
+}
+/// Same placement as `set_frame`, but synchronous so interpolated steps stay ordered.
+pub unsafe fn set_frame_step(id: isize, frame: Rect) -> PositionStatus {
+    set_frame_with(id, frame, PositionMode::Standard, false)
+}
+unsafe fn set_frame_with(
+    id: isize,
+    frame: Rect,
+    mode: PositionMode,
+    asynchronous: bool,
+) -> PositionStatus {
     let hwnd = id as HWND;
     if IsWindow(hwnd) == 0 {
         return PositionStatus::Failed;
@@ -211,6 +232,7 @@ pub unsafe fn set_frame(id: isize, frame: Rect, mode: PositionMode) -> PositionS
     let top = visible.y - raw.y;
     let right = raw.right() - visible.right();
     let bottom = raw.bottom() - visible.bottom();
+    let async_flag = if asynchronous { SWP_ASYNCWINDOWPOS } else { 0 };
     let position = |flags| {
         SetWindowPos(
             hwnd,
@@ -219,7 +241,7 @@ pub unsafe fn set_frame(id: isize, frame: Rect, mode: PositionMode) -> PositionS
             frame.y - top,
             (frame.w + left + right).max(1),
             (frame.h + top + bottom).max(1),
-            flags | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+            flags | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | async_flag,
         ) != 0
     };
     let queued = if matches!(mode, PositionMode::CorrectTile) && !frame.matches_origin(visible) {

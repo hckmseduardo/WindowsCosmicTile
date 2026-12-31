@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "windows-cosmic-tile"
-version = "0.2.24"
+version = "0.2.25"
 dependencies = [
  "chrono",
  "reqwest",

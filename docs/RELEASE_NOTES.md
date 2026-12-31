@@ -1,3 +1,4 @@
-# CosmicTile v0.2.24 for Windows
+# CosmicTile v0.2.25 for Windows
 
-- See each timer’s live countdown in the timer list, even when its card is hidden. Click a saved URL in the list to open it in your default browser.
+- Windows ease into place when you enable tiling and move back toward their saved positions when you turn it off. CosmicTile follows the Windows animation setting.
+- A click-through outline highlights the tiled windows on each display and bridges nearby edges.

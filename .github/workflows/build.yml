@@ -11,12 +11,34 @@ on:
         required: false
         type: string
 concurrency:
-  group: windows-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  prepare:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_sha: ${{ steps.prepare.outputs.release_sha }}
+      version: ${{ steps.prepare.outputs.version }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      publish: ${{ steps.prepare.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Bump, commit if needed, and tag the release
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/prepare_main_release.py
   build:
+    needs: [prepare]
+    if: ${{ always() && (needs.prepare.result == 'skipped' || (needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.release_sha || inputs.release_tag || github.ref }}
       - name: Install native Rust toolchain
         shell: pwsh
         run: |
@@ -95,15 +117,15 @@ jobs:
           path: dist/*
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: build
+    if: ${{ always() && needs.build.result == 'success' && (needs.prepare.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) }}
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.release_sha || inputs.release_tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           path: release
@@ -111,7 +133,7 @@ jobs:
       - name: Publish or update preview release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag || inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
           for arch in x64 arm64; do
